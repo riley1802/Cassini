@@ -96,9 +96,12 @@ jobs:
         run: |
           set -euo pipefail
           out="Cassini-${TAG}.apk"
+          # One password covers the keystore and the key. apksigner tries the
+          # keystore password on the key when --key-pass is left out; naming
+          # the same file twice makes it read past the end of the file.
           apksigner sign \
             --ks "$KEYSTORE" --ks-type PKCS12 --ks-key-alias cassini \
-            --ks-pass "file:$KEYSTORE_PASSWORD" --key-pass "file:$KEYSTORE_PASSWORD" \
+            --ks-pass "file:$KEYSTORE_PASSWORD" \
             --out "$out" app-release-unsigned.apk
           echo "APK=$out" >> "$GITHUB_ENV"
 
