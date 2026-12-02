@@ -1,15 +1,22 @@
 # Builds Cassini on GitHub's machines, unsigned, and runs the unit tests.
-# A tag like v0.3.0 also signs that build on Riley's desktop (the runner with
-# the "cassini" label, set up in Nix-forge) and publishes it as a Release.
-# The signing key never leaves the desktop.
+# When main carries a version (versionName in app/build.gradle.kts) that has
+# no release yet, the build is also signed on Riley's desktop (the runner
+# with the "cassini" label, set up in Nix-forge) and published as Release
+# v<version>, which creates that tag. Riley's pick, Dec 2 2026: a version
+# bump on main is what publishes a release. The signing key never leaves the
+# desktop.
 name: Build and sign
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+# One release at a time, so two quick pushes can't publish the same version twice.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -18,6 +25,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,16 +40,28 @@ jobs:
         with:
           gradle-version: "9.9.2"
 
-      - name: A release tag must match the app's version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Version, and whether it still needs a release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          want="${GITHUB_REF_NAME#v}"
-          have="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
-          if [ "$want" != "$have" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match versionName $have in app/build.gradle.kts"
+          version="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
+          if [ -z "$version" ]; then
+            echo "::error::No versionName in app/build.gradle.kts"
             exit 1
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "v$version is already released"
+            else
+              release=true
+              echo "v$version has no release yet: this run publishes it"
+            fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
 
       - name: Unit tests and the unsigned release APK
         run: gradle --no-daemon testDebugUnitTest assembleRelease
@@ -52,7 +74,7 @@ jobs:
           retention-days: 7
 
   sign:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: needs.build.outputs.release == 'true'
     needs: build
     runs-on: [self-hosted, cassini]
     timeout-minutes: 15
@@ -64,6 +86,7 @@ jobs:
       CERT_SHA256: 926ae336dc04ab33fcf698239d7a368dac6d1191ba0eb01b499c5c8d811bd773
       KEYSTORE: /run/agenix/cassini-keystore
       KEYSTORE_PASSWORD: /run/agenix/cassini-keystore-password
+      TAG: v${{ needs.build.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -72,7 +95,7 @@ jobs:
       - name: Sign with Cassini's key
         run: |
           set -euo pipefail
-          out="Cassini-${GITHUB_REF_NAME}.apk"
+          out="Cassini-${TAG}.apk"
           apksigner sign \
             --ks "$KEYSTORE" --ks-type PKCS12 --ks-key-alias cassini \
             --ks-pass "file:$KEYSTORE_PASSWORD" --key-pass "file:$KEYSTORE_PASSWORD" \
@@ -97,7 +120,8 @@ jobs:
         run: |
           set -euo pipefail
           sha="$(sha256sum "$APK" | cut -d' ' -f1)"
-          gh release create "$GITHUB_REF_NAME" "$APK" \
+          gh release create "$TAG" "$APK" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Cassini $GITHUB_REF_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "Cassini $TAG" \
             --notes "Signed with Cassini's key. APK SHA-256: $sha"
