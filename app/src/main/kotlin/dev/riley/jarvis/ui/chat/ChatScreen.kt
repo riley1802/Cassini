@@ -1,0 +1,264 @@
+package dev.riley.jarvis.ui.chat
+
+import dev.riley.jarvis.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.border
+import dev.riley.jarvis.ui.theme.metal
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import dev.riley.jarvis.data.Attachment
+import dev.riley.jarvis.data.Author
+import dev.riley.jarvis.data.ChatMessage
+import dev.riley.jarvis.data.VoiceState
+import dev.riley.jarvis.ui.components.JarvisIconButton
+import dev.riley.jarvis.ui.components.ButtonStyle
+import dev.riley.jarvis.ui.components.VoiceOrb
+import dev.riley.jarvis.ui.icons.JarvisIcons
+import dev.riley.jarvis.ui.theme.JarvisMotion
+import dev.riley.jarvis.ui.theme.JarvisShapes
+import dev.riley.jarvis.ui.theme.JarvisTheme
+import kotlinx.coroutines.delay
+
+/**
+ * The conversation: bubbles, the voice orb while a voice session runs, and the input row.
+ * Stateless: everything comes in as values and lambdas so previews and tests can drive it.
+ */
+@Composable
+fun ChatScreen(
+    messages: List<ChatMessage>,
+    draft: String,
+    voice: VoiceState,
+    channelName: String?,
+    pending: List<Attachment>,
+    importing: Int,
+    error: String?,
+    onRemoveAttachment: (Attachment) -> Unit,
+    onDismissError: () -> Unit,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onAdd: () -> Unit,
+    onStartVoice: () -> Unit,
+    onToggleMute: () -> Unit,
+    onEndVoice: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+    Column(modifier.fillMaxSize().testTag("chatScreen")) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (channelName != null) {
+                item(key = "channel") {
+                    Text(
+                        "#$channelName",
+                        style = JarvisTheme.type.caption,
+                        color = JarvisTheme.colors.textTertiary,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    )
+                }
+            }
+            items(messages, key = { it.id }) { message ->
+                Bubble(message, Modifier.animateItem())
+            }
+        }
+        AnimatedVisibility(
+            visible = voice.active,
+            enter = fadeIn(JarvisMotion.fadeIn()) + scaleIn(JarvisMotion.bouncy(), initialScale = 0.6f),
+            exit = fadeOut(JarvisMotion.fadeOut()) + scaleOut(targetScale = 0.6f),
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) {
+            VoiceOrb(voice.phase, muted = voice.muted, size = 64.dp, modifier = Modifier.padding(bottom = 10.dp))
+        }
+        if (error != null) {
+            LaunchedEffect(error) {
+                delay(ErrorShownMs)
+                onDismissError()
+            }
+            Text(
+                error,
+                style = JarvisTheme.type.caption,
+                color = JarvisTheme.colors.danger,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(4.dp).testTag("chatError"),
+            )
+        }
+        PendingAttachments(pending, importing, onRemoveAttachment)
+        InputRow(
+            draft = draft,
+            canSend = (draft.isNotBlank() || pending.isNotEmpty()) && importing == 0,
+            voice = voice,
+            onDraftChange = onDraftChange,
+            onSend = onSend,
+            onAdd = onAdd,
+            onStartVoice = onStartVoice,
+            onToggleMute = onToggleMute,
+            onEndVoice = onEndVoice,
+        )
+    }
+}
+
+@Composable
+private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
+    val c = JarvisTheme.colors
+    val mine = message.author == Author.User
+    Box(modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+        Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+        if (message.attachments.isNotEmpty()) {
+            BubbleAttachments(message.attachments, Modifier.padding(bottom = 4.dp).testTag("bubbleAttachments"))
+        }
+        if (message.text.isNotEmpty()) Row(
+            Modifier
+                .widthIn(max = 300.dp)
+                .clip(JarvisShapes.bubble)
+                .background(if (mine) metal(c.chromeTop, c.chromeBottom) else metal(c.panelTop, c.panelBottom))
+                .then(if (mine) Modifier else Modifier.border(1.dp, c.outline, JarvisShapes.bubble))
+                .padding(horizontal = 16.dp, vertical = 11.dp)
+                .testTag(if (mine) "bubbleUser" else "bubbleJarvis"),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (message.spoken) {
+                Icon(
+                    JarvisIcons.Waveform, "Spoken",
+                    tint = (if (mine) c.onChrome else c.textPrimary).copy(alpha = 0.7f),
+                    modifier = Modifier.padding(top = 3.dp, end = 6.dp).size(14.dp),
+                )
+            }
+            Text(message.text, style = JarvisTheme.type.body, color = if (mine) c.onChrome else c.textPrimary)
+        }
+        }
+    }
+}
+
+/**
+ * "+", the text field, and the right-hand buttons. With voice on, the right side is mute and end.
+ * With voice off and an empty field, a white button starts voice; once there is text it becomes send.
+ */
+@Composable
+private fun InputRow(
+    draft: String,
+    canSend: Boolean,
+    voice: VoiceState,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onAdd: () -> Unit,
+    onStartVoice: () -> Unit,
+    onToggleMute: () -> Unit,
+    onEndVoice: () -> Unit,
+) {
+    val c = JarvisTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(JarvisShapes.field)
+            .background(metal(c.panelTop, c.panelBottom))
+            .border(1.dp, c.outlineStrong, JarvisShapes.field)
+            .padding(4.dp)
+            .animateContentSize(JarvisMotion.settle()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        JarvisIconButton(
+            JarvisIcons.PlusBold, "Add to chat", onAdd,
+            style = ButtonStyle.Edged,
+            modifier = Modifier.testTag("addButton"),
+        )
+        Box(Modifier.weight(1f).heightIn(min = 44.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.CenterStart) {
+            if (draft.isEmpty()) {
+                Text("Message ${stringResource(R.string.app_name)}", style = JarvisTheme.type.body, color = c.textTertiary)
+            }
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                textStyle = JarvisTheme.type.body.copy(color = c.textPrimary),
+                cursorBrush = SolidColor(c.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                maxLines = 5,
+                modifier = Modifier.fillMaxWidth().testTag("messageField"),
+            )
+        }
+        AnimatedContent(
+            targetState = when {
+                voice.active -> InputMode.Voice
+                canSend -> InputMode.Send
+                else -> InputMode.Idle
+            },
+            transitionSpec = {
+                (fadeIn(JarvisMotion.fadeIn(160)) + scaleIn(JarvisMotion.bouncy(), 0.7f)) togetherWith
+                    (fadeOut(JarvisMotion.fadeOut()) + scaleOut(targetScale = 0.7f))
+            },
+            label = "inputActions",
+        ) { mode ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when (mode) {
+                    InputMode.Voice -> {
+                        JarvisIconButton(
+                            if (voice.muted) JarvisIcons.Mic else JarvisIcons.MicOff,
+                            if (voice.muted) "Unmute" else "Mute",
+                            onToggleMute,
+                        )
+                        JarvisIconButton(JarvisIcons.Close, "End voice", onEndVoice, modifier = Modifier.testTag("endVoice"))
+                    }
+                    InputMode.Send -> JarvisIconButton(
+                        JarvisIcons.ArrowUp, "Send", onSend, style = ButtonStyle.Solid, modifier = Modifier.testTag("sendButton"),
+                    )
+                    InputMode.Idle -> {
+                        JarvisIconButton(JarvisIcons.Mic, "Dictate", onStartVoice)
+                        Spacer(Modifier.size(2.dp))
+                        JarvisIconButton(
+                            JarvisIcons.Waveform, "Start voice", onStartVoice,
+                            style = ButtonStyle.Solid, modifier = Modifier.testTag("startVoice"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(2.dp))
+}
+
+private enum class InputMode { Idle, Send, Voice }
+
+private const val ErrorShownMs = 3000L

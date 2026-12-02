@@ -1,0 +1,213 @@
+package dev.riley.jarvis.ui.shell
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.riley.jarvis.app.AppGraph
+import dev.riley.jarvis.data.Channel
+import dev.riley.jarvis.ui.chat.AddToChatContent
+import dev.riley.jarvis.ui.chat.ChatScreen
+import dev.riley.jarvis.ui.chat.rememberAttachmentPickers
+import dev.riley.jarvis.ui.chat.ChatViewModel
+import dev.riley.jarvis.ui.components.JarvisSheet
+import dev.riley.jarvis.ui.make.MakeScreen
+import dev.riley.jarvis.ui.sessions.SessionsSheetContent
+import dev.riley.jarvis.ui.settings.SettingsActions
+import dev.riley.jarvis.ui.settings.SettingsSheetContent
+import dev.riley.jarvis.ui.settings.SettingsViewModel
+import dev.riley.jarvis.ui.schedule.ScheduleScreen
+import dev.riley.jarvis.ui.schedule.ScheduleViewModel
+import dev.riley.jarvis.ui.tasks.TasksScreen
+import dev.riley.jarvis.ui.tasks.TasksViewModel
+import dev.riley.jarvis.ui.theme.JarvisMotion
+import dev.riley.jarvis.ui.theme.JarvisTheme
+
+/** Which sheet, if any, is over the page. Only one at a time, like the reference. */
+enum class Overlay { None, Sessions, Settings, AddToChat }
+
+/**
+ * The whole app: drawer underneath, the tabbed page on top, sheets above that.
+ * Owns only navigation state; each screen's data comes from its ViewModel.
+ */
+@Composable
+fun JarvisApp(graph: AppGraph) {
+    val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments) }
+    val tasksVm = viewModel { TasksViewModel(graph.tasks) }
+    val settingsVm = viewModel { SettingsViewModel(graph.settings) }
+    val scheduleVm = viewModel { ScheduleViewModel(graph.schedule) }
+
+    var tab by rememberSaveable { mutableStateOf(Tab.Chat) }
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var overlay by rememberSaveable { mutableStateOf(Overlay.None) }
+    val channel by chatVm.channelId.collectAsStateWithLifecycle()
+
+    val voice by chatVm.voiceState.collectAsStateWithLifecycle()
+    val settings by settingsVm.settings.collectAsStateWithLifecycle()
+    val tasksBadge by tasksVm.needsAttention.collectAsStateWithLifecycle()
+
+    Box(Modifier.fillMaxSize().background(JarvisTheme.colors.background)) {
+        DrawerLayout(
+            open = drawerOpen,
+            onOpenChange = { drawerOpen = it },
+            drawer = {
+                DrawerMenu(
+                    channels = graph.workspace.channels,
+                    selectedChannel = channel,
+                    onSelect = {
+                        chatVm.selectChannel(it)
+                        tab = Tab.Chat
+                        drawerOpen = false
+                    },
+                )
+            },
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(JarvisTheme.colors.background)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                TopBar(
+                    onMenu = { drawerOpen = true },
+                    onAvatar = { overlay = Overlay.Settings },
+                    initial = settings.accountName,
+                    voice = voice,
+                    onToggleMute = chatVm::toggleMute,
+                    onEndVoice = chatVm::endVoice,
+                )
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        val forward = targetState.ordinal > initialState.ordinal
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally(JarvisMotion.tabSwitch()) { it * dir } + fadeIn(JarvisMotion.tabSwitch())) togetherWith
+                            (slideOutHorizontally(JarvisMotion.tabSwitch()) { -it * dir / 3 } + fadeOut(JarvisMotion.fadeOut()))
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("tabContent"),
+                    label = "tabs",
+                ) { current ->
+                    when (current) {
+                        Tab.Chat -> ChatTab(
+                            chatVm,
+                            // Only a named channel gets a label; Everything is the default view.
+                            channelName = graph.workspace.channels
+                                .firstOrNull { it.id == channel && it.id != Channel.EVERYTHING_ID }?.name,
+                        ) {
+                            overlay = Overlay.AddToChat
+                        }
+                        Tab.Tasks -> TasksTab(tasksVm)
+                        Tab.Make -> MakeScreen(
+                            templates = graph.workspace.templates,
+                            artifacts = graph.workspace.artifacts,
+                            onNew = { tab = Tab.Chat },
+                        )
+                        Tab.Schedule -> ScheduleTab(scheduleVm)
+                    }
+                }
+                BottomBar(
+                    selected = tab,
+                    onSelect = { tab = it },
+                    onOpenSessions = { overlay = Overlay.Sessions },
+                    tasksBadge = tasksBadge,
+                )
+            }
+        }
+
+        val close = { overlay = Overlay.None }
+        JarvisSheet(overlay == Overlay.Sessions, onDismiss = close, tag = "sessionsSheet") {
+            SessionsSheetContent(graph.sessions.sessions, graph.sessions.computers, onClose = close)
+        }
+        val pickers = rememberAttachmentPickers(chatVm)
+        JarvisSheet(overlay == Overlay.AddToChat, onDismiss = close, fullHeight = false, tag = "addSheet") {
+            AddToChatContent(
+                onCamera = { close(); pickers.camera() },
+                onPhotos = { close(); pickers.photos() },
+                onFiles = { close(); pickers.files() },
+            )
+        }
+        JarvisSheet(overlay == Overlay.Settings, onDismiss = close, tag = "settingsSheet") {
+            SettingsSheetContent(
+                settings = settings,
+                actions = SettingsActions(
+                    onNotifications = settingsVm::setNotifications,
+                    onBadges = settingsVm::setBadges,
+                    onReadAloud = settingsVm::setReadAloud,
+                    onShareLocation = settingsVm::setShareLocation,
+                    onCycleSpeed = settingsVm::cycleSpeed,
+                    onTool = settingsVm::setTool,
+                ),
+                onDone = close,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) {
+    val messages by vm.messages.collectAsStateWithLifecycle()
+    val draft by vm.draft.collectAsStateWithLifecycle()
+    val voice by vm.voiceState.collectAsStateWithLifecycle()
+    val pending by vm.pending.collectAsStateWithLifecycle()
+    val importing by vm.importing.collectAsStateWithLifecycle()
+    val error by vm.error.collectAsStateWithLifecycle()
+    ChatScreen(
+        messages = messages,
+        draft = draft,
+        voice = voice,
+        channelName = channelName,
+        pending = pending,
+        importing = importing,
+        error = error,
+        onRemoveAttachment = vm::remove,
+        onDismissError = vm::clearError,
+        onDraftChange = vm::onDraftChange,
+        onSend = { vm.send() },
+        onAdd = onAdd,
+        onStartVoice = vm::startVoice,
+        onToggleMute = vm::toggleMute,
+        onEndVoice = vm::endVoice,
+    )
+}
+
+@Composable
+private fun TasksTab(vm: TasksViewModel) {
+    val tasks by vm.visible.collectAsStateWithLifecycle()
+    val filter by vm.filter.collectAsStateWithLifecycle()
+    val draft by vm.draft.collectAsStateWithLifecycle()
+    TasksScreen(
+        tasks = tasks,
+        filter = filter,
+        draft = draft,
+        onFilter = vm::setFilter,
+        onDraftChange = vm::onDraftChange,
+        onAdd = { vm.addTask() },
+    )
+}
+
+@Composable
+private fun ScheduleTab(vm: ScheduleViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    ScheduleScreen(ui)
+}

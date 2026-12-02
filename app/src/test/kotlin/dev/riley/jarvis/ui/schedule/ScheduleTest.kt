@@ -1,0 +1,85 @@
+package dev.riley.jarvis.ui.schedule
+
+import dev.riley.jarvis.MainDispatcherRule
+import dev.riley.jarvis.data.FakeScheduleRepository
+import dev.riley.jarvis.data.ScheduleKind
+import dev.riley.jarvis.data.ScheduledItem
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.util.Locale
+
+class ScheduleTest {
+    @get:Rule val main = MainDispatcherRule()
+
+    private val today = LocalDate.of(2026, 12, 1)
+    private val now = today.atTime(14, 25)
+
+    private fun timed(id: Long, date: LocalDate, h: Int, m: Int = 0) =
+        ScheduledItem(id, "timed $id", ScheduleKind.AutomaticRun, date, LocalTime.of(h, m))
+    private fun allDay(id: Long, date: LocalDate) = ScheduledItem(id, "due $id", ScheduleKind.DueDate, date)
+
+    @Test fun `next up is the earliest timed item still ahead`() {
+        val ui = buildSchedule(listOf(timed(1, today, 22), timed(2, today, 17), timed(3, today, 9)), now)
+        assertEquals(2L, ui.nextUp?.id)
+    }
+
+    @Test fun `next up is not repeated in the list`() {
+        val ui = buildSchedule(listOf(timed(1, today, 17), timed(2, today, 22)), now)
+        assertEquals(listOf(2L), ui.days.flatMap { it.items }.map { it.id })
+    }
+
+    @Test fun `past timed items and past days drop out, today's all-day items stay`() {
+        val items = listOf(timed(1, today, 9), allDay(2, today.minusDays(1)), allDay(3, today), timed(4, today, 18))
+        val ui = buildSchedule(items, now)
+        assertEquals(4L, ui.nextUp?.id)
+        assertEquals(listOf(3L), ui.days.flatMap { it.items }.map { it.id })
+    }
+
+    @Test fun `days are in order, all-day items first, then by time`() {
+        val tomorrow = today.plusDays(1)
+        val items = listOf(timed(1, today, 15), timed(2, tomorrow, 10), allDay(3, tomorrow), timed(4, tomorrow, 8), allDay(5, today.plusDays(3)))
+        val ui = buildSchedule(items, now)
+        assertEquals(1L, ui.nextUp?.id)
+        assertEquals(listOf(tomorrow, today.plusDays(3)), ui.days.map { it.date })
+        assertEquals(listOf(3L, 4L, 2L), ui.days.first().items.map { it.id })
+    }
+
+    @Test fun `only all-day items means no next up card`() {
+        val ui = buildSchedule(listOf(allDay(1, today.plusDays(1))), now)
+        assertNull(ui.nextUp)
+        assertEquals(1, ui.days.size)
+    }
+
+    @Test fun `countdown reads in days, hours and minutes`() {
+        assertEquals("now", formatCountdown(Duration.ofSeconds(59)))
+        assertEquals("in 12 m", formatCountdown(Duration.ofMinutes(12)))
+        assertEquals("in 2 h 35 m", formatCountdown(Duration.ofMinutes(155)))
+        assertEquals("in 3 h", formatCountdown(Duration.ofHours(3)))
+        assertEquals("in 1 d 3 h", formatCountdown(Duration.ofHours(27).plusMinutes(20)))
+        assertEquals("in 2 d", formatCountdown(Duration.ofDays(2)))
+    }
+
+    @Test fun `labels match the mockup`() {
+        assertEquals("TODAY", dayLabel(today, today, Locale.US))
+        assertEquals("WED, DEC 2", dayLabel(today.plusDays(1), today, Locale.US))
+        assertEquals("Tue, Dec 1", headerDate(today, Locale.US))
+        assertEquals("5:00 PM", clockTime(LocalTime.of(17, 0), use24Hour = false, Locale.US))
+        assertEquals("17:00", clockTime(LocalTime.of(17, 0), use24Hour = true, Locale.US))
+    }
+
+    @Test fun `view model shows the sample schedule for the given time`() {
+        val vm = ScheduleViewModel(FakeScheduleRepository(today), flowOf(now), now)
+        val ui = vm.ui.value
+        assertEquals("Switch Flint to the faster server", ui.nextUp?.title)
+        assertTrue(ui.days.isNotEmpty())
+        assertTrue(ui.days.all { it.items.isNotEmpty() })
+    }
+}

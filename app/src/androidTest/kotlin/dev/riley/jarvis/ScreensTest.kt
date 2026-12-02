@@ -1,0 +1,99 @@
+package dev.riley.jarvis
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** One test per main screen, driving the real app with its fake data. */
+@RunWith(AndroidJUnit4::class)
+class ScreensTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Test fun chat_sendsAMessageAndGetsAReply() {
+        rule.onNodeWithTag("endVoice").performClick() // the fake starts in a voice session
+        rule.onNodeWithTag("messageField").performTextInput("Test message")
+        rule.onNodeWithTag("sendButton").performClick()
+        rule.onNodeWithText("Test message").assertIsDisplayed()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("placeholder data", substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun tasks_addTaskLandsOnTop() {
+        rule.onNodeWithTag("tabTasks").performClick()
+        rule.onNodeWithTag("tabTasks").assertIsSelected()
+        rule.onNodeWithTag("tasksScreen").assertIsDisplayed()
+        rule.onNodeWithTag("taskField").performTextInput("Water the plants")
+        rule.onNodeWithTag("addTaskButton").performClick()
+        rule.onNodeWithTag("task:Water the plants").assertIsDisplayed()
+        rule.onNodeWithTag("filterAll").performClick()
+        rule.onNodeWithTag("task:Water the plants").assertIsDisplayed()
+    }
+
+    @Test fun make_showsTemplatesAndArtifacts() {
+        rule.onNodeWithTag("tabMake").performClick()
+        rule.onNodeWithTag("makeHero").assertIsDisplayed()
+        rule.onNodeWithText("Templates").assertIsDisplayed()
+        rule.onNodeWithTag("makeFab").assertIsDisplayed()
+    }
+
+    @Test fun drawer_listsOnlyEverything() {
+        rule.onNodeWithTag("menuButton").performClick()
+        rule.onNodeWithTag("drawerItem:Everything").assertIsDisplayed()
+        rule.onNodeWithTag("drawerItem:New channel").assertDoesNotExist()
+        rule.onNodeWithTag("drawerItem:Everything").performClick()
+        rule.onNodeWithTag("chatScreen").assertIsDisplayed()
+    }
+
+    @Test fun voicePill_showsInHeaderOnEveryTabAndEnds() {
+        // The fake starts in a voice session.
+        rule.onNodeWithTag("voicePill").assertIsDisplayed()
+        rule.onNodeWithTag("tabTasks").performClick()
+        rule.onNodeWithTag("voicePill").assertIsDisplayed()
+        rule.onNodeWithTag("pillTime").assertTextContains("Voice", substring = true)
+        rule.onNodeWithTag("pillEnd").performClick()
+        rule.onNodeWithTag("voicePill").assertDoesNotExist()
+    }
+
+    @Test fun schedule_tabShowsNextUpAndDays() {
+        rule.onNodeWithTag("tabSchedule").performClick()
+        rule.onNodeWithTag("scheduleScreen").assertIsDisplayed()
+        // The sample data always has due dates on the days after today.
+        rule.onNodeWithTag("schedule:Approve the backend plan").assertExists()
+    }
+
+    @Test fun sessions_sheetExpandsAndCloses() {
+        rule.onNodeWithTag("sessionsButton").performClick()
+        rule.onNodeWithTag("sessionsSheet").assertIsDisplayed()
+        rule.onNodeWithText("Show all 5").performClick()
+        rule.onNodeWithText("Show fewer").assertIsDisplayed()
+        rule.onNodeWithTag("sessionsSheetScrim").assertExists()
+        rule.onNode(hasTestTag("sessionsSheet")).assertExists()
+    }
+
+    @Test fun settings_toggleAndDone() {
+        rule.onNodeWithTag("avatarButton").performClick()
+        rule.onNodeWithTag("settingsSheet").assertIsDisplayed()
+        rule.onNodeWithTag("rowBadges").performClick()
+        rule.onNodeWithTag("rowSpeed").performClick()
+        rule.onNodeWithText("Fast").assertIsDisplayed()
+        rule.onNodeWithTag("settingsDone").performClick()
+        rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("settingsSheet")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun addToChat_sheetShowsThePickers() {
+        rule.onNodeWithTag("addButton").performClick()
+        rule.onNodeWithTag("addTile:Camera").assertIsDisplayed()
+        rule.onNodeWithTag("addTile:Photos").assertIsDisplayed()
+        rule.onNodeWithTag("addTile:Files").assertIsDisplayed()
+    }
+}

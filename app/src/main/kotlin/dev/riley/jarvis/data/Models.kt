@@ -1,0 +1,146 @@
+package dev.riley.jarvis.data
+
+/** Plain data the UI renders. No Android types, so a real backend can fill them later. */
+
+enum class Author { User, Jarvis }
+
+data class ChatMessage(
+    val id: Long,
+    /** Which [Channel] the message belongs to. Every message has one, even with a single channel. */
+    val channelId: Long,
+    val author: Author,
+    val text: String,
+    /** True when the message was spoken, shown with a small waveform mark. */
+    val spoken: Boolean = false,
+    val attachments: List<Attachment> = emptyList(),
+)
+
+/**
+ * A photo or file the user attached. The bytes live in the app's own storage at [path], so the
+ * attachment outlives the picker's temporary permission and is ready to upload once a backend exists.
+ */
+data class Attachment(
+    val id: Long,
+    val name: String,
+    val mimeType: String,
+    val path: String,
+    val sizeBytes: Long,
+) {
+    val isImage: Boolean get() = mimeType.startsWith("image/")
+}
+
+enum class TaskStatus { NeedsInput, ReadyForReview, Working, WaitingOnSomeone, Done }
+
+data class JarvisTask(
+    val id: Long,
+    val title: String,
+    val status: TaskStatus,
+    /** One-line latest note, shown after the status label. */
+    val note: String? = null,
+    /** Short relative age, e.g. "now", "2m", "1h". */
+    val age: String,
+    val isToday: Boolean = true,
+)
+
+data class Template(val id: Long, val title: String, val subtitle: String)
+
+enum class ArtifactKind { Document, Diagram }
+
+data class Artifact(
+    val id: Long,
+    val title: String,
+    val kind: ArtifactKind,
+    val age: String,
+    val previewHeadline: String,
+    val previewLines: List<String>,
+)
+
+/**
+ * A separate conversation. The app is built for many; for now only [Everything] exists
+ * (Riley, Dec 1: "build it for multiple channels, but for now, I only want an everything channel").
+ */
+data class Channel(val id: Long, val name: String) {
+    companion object {
+        const val EVERYTHING_ID = 1L
+        val Everything = Channel(EVERYTHING_ID, "Everything")
+    }
+}
+
+data class SessionSummary(val id: Long, val title: String, val details: List<String>)
+
+data class Computer(
+    val id: Long,
+    val name: String,
+    val details: List<String>,
+    val online: Boolean,
+    val isCloud: Boolean = false,
+)
+
+enum class VoicePhase { Listening, Thinking, Speaking }
+
+data class VoiceState(
+    val active: Boolean = false,
+    val muted: Boolean = false,
+    val phase: VoicePhase = VoicePhase.Listening,
+    /** When the call started, on the [monotonicMillis] clock; drives the call timer. */
+    val startedAtMs: Long = 0L,
+)
+
+/** A clock that only moves forward (unaffected by the user changing the time), in milliseconds. */
+fun monotonicMillis(): Long = System.nanoTime() / 1_000_000
+
+/** The tools Flint can use. Each has an on/off switch in Settings. */
+enum class FlintTool(val label: String, val description: String) {
+    WebSearch("Web search", "Look things up online."),
+    FilesAndNotes("Files and notes", "Read and write your files and notes."),
+    HomelabControl("Homelab control", "Check and run things on your homelab."),
+    Email("Email search and read", "Search your email and read messages."),
+}
+
+enum class SpeechSpeed(val label: String) { Slow("Slow"), Normal("Normal"), Fast("Fast") }
+
+data class JarvisSettings(
+    val accountName: String = "Riley",
+    val devicesConnected: Int = 3,
+    val notificationsOn: Boolean = true,
+    val badgesOn: Boolean = false,
+    val quietHours: String = "1 AM to 9 AM",
+    val voice: String = "Jarvis",
+    val speed: SpeechSpeed = SpeechSpeed.Normal,
+    val speechLanguage: String = "English",
+    val readRepliesAloud: Boolean = false,
+    val shareLocation: Boolean = false,
+    /** Which of Flint's tools are switched on. A tool missing from the map counts as on. */
+    val tools: Map<FlintTool, Boolean> = FlintTool.entries.associateWith { true },
+) {
+    fun isToolOn(tool: FlintTool): Boolean = tools[tool] ?: true
+}
+
+/** What kind of thing sits on the schedule. Decides its icon and the first words of its detail line. */
+enum class ScheduleKind(val label: String) {
+    /** Something the system runs by itself, such as a model switch on Minty. */
+    AutomaticRun("Automatic run"),
+    /** A time set aside to go over something together. */
+    Session("Planned session"),
+    /** The day something is due; it has no time of day. */
+    DueDate("Due date"),
+    Reminder("Reminder"),
+}
+
+/**
+ * One item on the Schedule tab. [time] is null for an all-day item, such as a due date.
+ * Times are local wall-clock times; the hub will send them in Riley's time zone.
+ */
+data class ScheduledItem(
+    val id: Long,
+    val title: String,
+    val kind: ScheduleKind,
+    val date: java.time.LocalDate,
+    val time: java.time.LocalTime? = null,
+    /** Words after the kind, such as "on Minty" or "yours". */
+    val detail: String? = null,
+) {
+    val isAllDay: Boolean get() = time == null
+    /** When a timed item starts. An all-day item has no start time. */
+    val startsAt: java.time.LocalDateTime? get() = time?.let { date.atTime(it) }
+}

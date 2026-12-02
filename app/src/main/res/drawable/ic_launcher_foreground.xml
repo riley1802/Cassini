@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Brushed-silver tile with cut corners, inside the 66 dp safe zone. -->
+    <path android:pathData="M44.05,30.25L63.95,30.25L77.75,44.05L77.75,63.95L63.95,77.75L44.05,77.75L30.25,63.95L30.25,44.05Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="30.25"
+                android:endX="54" android:endY="77.75"
+                android:startColor="#FFF4F4F5" android:endColor="#FFA1A1AA" />
+        </aapt:attr>
+    </path>
+    <!-- The waveform mark in heat-tinted titanium, deep purple to gold (the accent's deep tones). -->
+    <path android:strokeWidth="2.4"
+        android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M39.6,51.0L39.6,57.0M44.4,48.5L44.4,59.5M49.2,46.0L49.2,62.0M54.0,44.0L54.0,64.0M58.8,46.0L58.8,62.0M63.6,48.5L63.6,59.5M68.4,51.0L68.4,57.0">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="38" android:startY="54"
+                android:endX="70" android:endY="54"
+                android:startColor="#FF5B48C2" android:endColor="#FFB98530" />
+        </aapt:attr>
+    </path>
+</vector>
