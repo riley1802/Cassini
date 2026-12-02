@@ -1,0 +1,22 @@
+{
+  "engine": "chatterbox",
+  "device": "cuda",
+  "dtype": "float32",
+  "script": "Good evening, Riley. The desktop deployed cleanly four minutes ago, and every check came back green. I've taken the liberty of queuing tonight's episode. Shall I dim the lights?",
+  "ok": true,
+  "torch": "2.6.0+cu124",
+  "threads": 20,
+  "gpu": "NVIDIA GeForce GTX 1660 SUPER",
+  "model_dir": "/var/lib/jarvis-voice-samples/work/hf/hub/models--ResembleAI--chatterbox-turbo/snapshots/749d1c1a46eb10492095d68fbcf55691ccf137cd",
+  "download_s": 47.64,
+  "voice": "cloned from the Qwen3-TTS clip",
+  "load_s": 17.74,
+  "first_audio_s": 0.7,
+  "first_audio_len_s": 1.24,
+  "total_s": 3.42,
+  "audio_s": 11.44,
+  "rtf": 0.299,
+  "sample_rate": 24000,
+  "vram_peak_mib": 3460,
+  "torch_max_reserved_mib": 3362
+}

@@ -14,6 +14,10 @@ to the Cassini hub on the NixOS desktop.
 - Every release is signed with the same key, so each one installs as an update
   over the last, and the hub's passkey check accepts it.
 
+## Docs
+
+The plan, design notes and research are in [`docs/`](docs/README.md).
+
 ## Building by hand
 
 ```
