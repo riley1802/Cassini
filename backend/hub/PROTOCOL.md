@@ -1,4 +1,4 @@
-# Cassini hub WebSocket protocol (section 1)
+# Cassini hub WebSocket protocol
 
 One WebSocket per app, `wss://nixos.taile9f484.ts.net:8443/v1/ws`, over
 the tailnet only (Tailscale Serve; nothing outside the tailnet reaches it).
@@ -78,11 +78,24 @@ is `nixos.taile9f484.ts.net`, and Google checks it against
 | `chat.send` | `client_id` (the app's own id for this message, for resends), `text`, optional `chat_id` (omit for a new chat), optional `mode` | one of Riley's messages |
 | `chat.mode` | `chat_id`, `mode` | the per-chat switch |
 | `phone.reply` | `reply_to` (the hub's id of Riley's message), `model` (`fast`/`smart`), `text` | the phone model's answer |
+| `tasks.list` | | answered with `tasks` |
+| `task.add` | `client_id`, `title` (up to 500 characters), optional `note` (up to 2000) | one of Riley's own to-dos; answered with `task.ack` |
+| `task.done` | `id`, optional `done` (default `true`) | tick a task done; `done: false` puts it back as it was before it was ticked |
+| `task.delete` | `id` | delete one of Riley's own to-dos (`owner: riley`); an agent's task can't be deleted |
+| `schedule.list` | optional `days` (1 to 62, default 7) | answered with `schedule`: today and the next `days - 1` days |
+| `schedule.add` | `client_id`, `kind` (`session`/`due`/`reminder`), `title`, `date` (`YYYY-MM-DD`), optional `time` (`HH:MM`, 24-hour), optional `detail` | answered with `schedule.ack` |
+| `schedule.delete` | `id` | delete an added item; automatic runs can't be deleted |
 | `ping` | optional `t` | answered with `pong` and the same `t` (also before sign-in) |
 
 `mode` is `auto`, `fast`, `smart` or `flint`. A new chat starts on `auto`.
 A `chat.send` with a `mode` also sets the chat's switch; without one, the
 chat's own switch is used.
+
+`task.add` and `schedule.add` are safe to resend with the same `client_id`,
+like `chat.send`: the answer comes back with `"duplicate": true`.
+
+For Undo after a delete, the app holds the delete for a few seconds and
+sends `task.delete` only once Undo has passed; the hub keeps no undo of its own.
 
 Resending a `chat.send` with the same `client_id` (after a dropped
 connection) is safe: the hub answers the same `chat.ack` with
@@ -100,7 +113,15 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `chat.mode` | `chat_id`, `mode` | a chat's switch changed |
 | `flint.state` | `state` | Flint's state changed |
 | `chat.error` | `text`, and `client_id` or `message_id`, `chat_id` | something went wrong; `text` is written to be shown to Riley as is |
-| `error` | `for`, `client_id`, `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take |
+| `tasks` | `items`: tasks | every task not deleted: all open ones, and those done in the last 14 days, newest change first |
+| `task.ack` | `client_id`, `task`, (`duplicate`) | the to-do is stored, to the device that added it |
+| `task.changed` | `task` | a task was added on another device, or its status changed, to every device |
+| `task.deleted` | `id` | to every device |
+| `schedule` | `from`, `to` (dates), `automatic` (`ok`/`unavailable`/`off`), `items`: schedule items | items in date order; on each day, ones with no time first |
+| `schedule.ack` | `client_id`, `item`, (`duplicate`) | stored, to the device that added it |
+| `schedule.changed` | `item` | added on another device |
+| `schedule.deleted` | `id` | to every device |
+| `error` | `for`, `client_id`, `id` (when the message had one), `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take; `text` can be shown as is |
 
 ## Flint's stages
 
@@ -118,3 +139,47 @@ In order, each one only when the hub saw it happen:
 
 When Flint is already loaded, `loading` is skipped. If Minty doesn't
 answer within 30 s, `chat.error` says so.
+
+## Tasks
+
+A task:
+
+```json
+{"id": "uuid", "title": "Buy milk", "note": null, "status": "todo",
+ "owner": "riley", "by": "riley",
+ "created_at": "2026-12-03T20:30:00+00:00", "updated_at": "...", "done_at": null}
+```
+
+`owner` is whose work it is: `riley` for his own to-dos, or an agent's id
+(`flint`, `hub`, ...) for work an agent is doing. `by` is who added it.
+Riley adds his own to-dos from the app; agents' tasks are added by the
+hub's own code, not over the socket.
+
+| status | shown as |
+|---|---|
+| `todo` | one of Riley's to-dos, not done yet |
+| `needs_input` | an agent needs Riley's answer |
+| `ready_for_review` | an agent's work is ready for Riley to look at |
+| `working` | an agent is on it |
+| `waiting` | waiting on someone else |
+| `done` | done |
+
+## Schedule
+
+An item:
+
+```json
+{"id": "uuid", "kind": "reminder", "title": "Voice samples", "detail": null,
+ "date": "2026-12-04", "time": "15:15", "by": "riley"}
+```
+
+`date` and `time` are Riley's local time (the hub's time zone), as the app
+shows them. `time` is null for an all-day item, such as a due date.
+
+`kind` is `session` (a planned session), `due` (a due date), `reminder`, or
+`automatic`: one run of a timed job on the desktop. Automatic runs aren't
+stored; the hub asks systemd when each timer it is set to show fires next
+(`JARVIS_SCHEDULE_TIMERS`). Their `id` is `run:<unit>:<date>T<time>`, they
+carry `unit` (the timer's name) and `by: desktop`, and only runs still to
+come are listed. `automatic` on `schedule` is `off` when no timers are set,
+and `unavailable` when one couldn't be read; the rest are still listed.
