@@ -1,0 +1,394 @@
+"""Cassini hub: the one service the app talks to (plan item 2).
+
+The app keeps one WebSocket open to /v1/ws (item 2, "a live connection").
+Everything it sends and receives is a JSON object with a "type"; the full
+list is in PROTOCOL.md next to this package.
+
+On connect the hub answers "ready" at once, from state it already holds
+(the database pool, Flint's state from a 5 s watcher), so the app can show
+"connected, ready" without waiting on anything (the 200 ms target).
+
+Then the app signs in (hub/auth.py): with a passkey or the PIN. Until it
+has, the hub takes only "ping" and "auth.*" messages from that connection
+and sends it nothing but their answers.
+"""
+
+import asyncio
+import contextlib
+import os
+import time
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+from . import db
+from .auth import Auth, Challenge, Fail
+from .flint import CHAT, Flint, FlintError
+
+MAX_TEXT = 20000
+
+
+class Settings:
+    def __init__(self, env=os.environ):
+        self.db_dsn = env.get("JARVIS_DB_DSN", "postgresql:///jarvis?host=/run/postgresql")
+        self.router_url = env.get("JARVIS_ROUTER_URL", "http://127.0.0.1:8091").rstrip("/")
+        self.flint_url = env.get("JARVIS_FLINT_URL", "")
+        key_file = env.get("JARVIS_FLINT_KEY_FILE")
+        self.flint_key = Path(key_file).read_text().strip() if key_file else None
+        self.flint_start_timeout = float(env.get("JARVIS_FLINT_START_TIMEOUT", "30"))
+        # Which phone model answers when Auto's router picks the phone.
+        self.auto_phone_model = env.get("JARVIS_AUTO_PHONE_MODEL", "fast")
+        self.flint_watch_every = float(env.get("JARVIS_FLINT_WATCH_EVERY", "5"))
+        # Passkeys: the relying party (the desktop's tailnet name) and the
+        # SHA-256 of each signing certificate the app may be signed with.
+        # Either one empty: passkeys are off and only the PIN works.
+        self.rp_id = env.get("JARVIS_RP_ID", "")
+        self.app_certs = [c for c in env.get("JARVIS_APP_CERTS", "").replace(",", " ").split() if c]
+
+
+class Conn:
+    """One app connection's own state."""
+
+    def __init__(self, ws):
+        self.ws = ws
+        self.signed_in = None  # "pin" or "passkey" once signed in
+        self.token = None  # the resume token this connection holds
+        self.challenge = None
+
+
+class Hub:
+    def __init__(self, settings):
+        self.s = settings
+        self.store = None
+        self.auth = None
+        self.flint = None
+        self.http = None
+        self.clients = set()
+        self.tasks = set()
+        self.started = None
+
+    async def startup(self):
+        # trust_env=False: only loopback and tailnet addresses, never a proxy.
+        self.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, read=600.0), trust_env=False)
+        self.store = db.Store(await db.connect(self.s.db_dsn))
+        self.auth = Auth(self.store.pool, self.s.rp_id, self.s.app_certs)
+        self.flint = Flint(
+            self.s.flint_url,
+            self.s.flint_key,
+            start_timeout=self.s.flint_start_timeout,
+            client=self.http,
+        )
+        self.flint.on_state(lambda st: self.broadcast({"type": "flint.state", "state": st}))
+        self.flint.start()
+        # One look before serving, so the first "ready" already says where
+        # Flint is (at most a few seconds at boot when Minty is off).
+        self.flint.state = await self.flint.probe()
+        self._spawn(self.flint.watch(self.s.flint_watch_every))
+        self.started = time.time()
+
+    async def shutdown(self):
+        for t in list(self.tasks):
+            t.cancel()
+        if self.store:
+            await self.store.pool.close()
+        if self.http:
+            await self.http.aclose()
+
+    def _spawn(self, coro):
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+        return t
+
+    async def broadcast(self, event):
+        for ws in list(self.clients):
+            try:
+                await ws.send_json(event)
+            except Exception:  # noqa: BLE001 - a dead socket is dropped
+                self.clients.discard(ws)
+
+    # ------------------------------------------------------------ routing
+
+    async def route(self, text, mode):
+        """(route, model, route_by, router_result) for one of Riley's messages."""
+        if mode == "fast":
+            return "phone", "fast", "riley", None
+        if mode == "smart":
+            return "phone", "smart", "riley", None
+        if mode == "flint":
+            return "flint", None, "riley", None
+        try:
+            r = await self.http.post(f"{self.s.router_url}/route", json={"text": text}, timeout=3.0)
+            r.raise_for_status()
+            result = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise RouteError(
+                "The router didn't answer, so Auto can't pick. "
+                "Set this chat to Fast, Smart or Flint for now."
+            ) from e
+        if result.get("route") == "flint":
+            return "flint", None, "router", result
+        return "phone", self.s.auto_phone_model, "router", result
+
+    # ------------------------------------------------------------ sign-in
+
+    async def handle_auth(self, conn, msg):
+        kind = msg.get("type")
+        ws = conn.ws
+        try:
+            if kind == "auth.pin":
+                await self.auth.check_pin(msg.get("pin"))
+                await self.signed_in(conn, "pin")
+            elif kind == "auth.pin.first":
+                await self.auth.first_pin(msg.get("pin"))
+                await self.signed_in(conn, "pin")
+            elif kind == "auth.resume":
+                token = msg.get("token")
+                method = await self.auth.resume(token)
+                await self.signed_in(conn, method, token=token)
+            elif kind == "auth.signout":
+                if conn.token:
+                    await self.auth.end_session(conn.token)
+                conn.token = None
+                conn.signed_in = None
+                self.clients.discard(ws)
+                await ws.send_json({"type": "auth.signed_out"})
+            elif kind == "auth.passkey.start":
+                options, challenge = await self.auth.sign_in_options()
+                conn.challenge = Challenge("sign_in", challenge)
+                await ws.send_json({"type": "auth.passkey.options", "options": options})
+            elif kind == "auth.passkey.finish":
+                challenge = conn.challenge.take("sign_in") if conn.challenge else None
+                conn.challenge = None
+                if challenge is None:
+                    raise Fail("passkey_failed", text="Start the passkey sign-in again.")
+                await self.auth.sign_in_finish(msg.get("credential"), challenge)
+                await self.signed_in(conn, "passkey")
+            else:
+                raise BadRequest(f"unknown message type {kind!r}")
+        except Fail as e:
+            await ws.send_json({"type": "auth.fail", "for": kind, "reason": e.reason, **e.fields})
+
+    async def signed_in(self, conn, method, token=None):
+        """Marks the connection signed in and gives it a resume token. A
+        resumed connection keeps the token it came back with."""
+        resumed = token is not None
+        if not resumed:
+            token = await self.auth.new_session(method)
+        conn.signed_in = method
+        conn.token = token
+        self.clients.add(conn.ws)
+        await conn.ws.send_json({"type": "auth.ok", "method": method, "resumed": resumed,
+                                 "resume_token": token})
+
+    async def passkey_add(self, conn, msg):
+        kind = msg.get("type")
+        try:
+            if kind == "passkey.add.start":
+                options, challenge = await self.auth.add_options()
+                conn.challenge = Challenge("add", challenge)
+                await conn.ws.send_json({"type": "passkey.add.options", "options": options})
+            else:
+                challenge = conn.challenge.take("add") if conn.challenge else None
+                conn.challenge = None
+                if challenge is None:
+                    raise Fail("passkey_failed", text="Start adding the passkey again.")
+                added = await self.auth.add_finish(msg.get("credential"), challenge,
+                                                   msg.get("name"))
+                await conn.ws.send_json({"type": "passkey.added", **added})
+        except Fail as e:
+            await conn.ws.send_json({"type": "auth.fail", "for": kind, "reason": e.reason,
+                                     **e.fields})
+
+    # ------------------------------------------------------------ handlers
+
+    async def handle(self, conn, msg):
+        kind = msg.get("type")
+        ws = conn.ws
+        if kind == "ping":
+            await ws.send_json({"type": "pong", "t": msg.get("t")})
+        elif isinstance(kind, str) and kind.startswith("auth."):
+            await self.handle_auth(conn, msg)
+        elif not conn.signed_in:
+            await ws.send_json({"type": "error", "for": kind, "reason": "sign_in_first",
+                                "client_id": msg.get("client_id"), "text": "Sign in first."})
+        elif kind in ("passkey.add.start", "passkey.add.finish"):
+            await self.passkey_add(conn, msg)
+        elif kind == "chat.send":
+            await self.chat_send(ws, msg)
+        elif kind == "chat.mode":
+            mode = msg.get("mode")
+            if mode not in db.MODES:
+                raise BadRequest(f"mode must be one of {', '.join(db.MODES)}")
+            cid = await self.store.set_mode(msg.get("chat_id"), mode)
+            await self.broadcast({"type": "chat.mode", "chat_id": str(cid), "mode": mode})
+        elif kind == "phone.reply":
+            await self.phone_reply(msg)
+        else:
+            raise BadRequest(f"unknown message type {kind!r}")
+
+    async def chat_send(self, ws, msg):
+        text = msg.get("text")
+        client_id = msg.get("client_id")
+        if not isinstance(text, str) or not text.strip():
+            raise BadRequest("text is empty")
+        if len(text) > MAX_TEXT:
+            raise BadRequest(f"text is longer than {MAX_TEXT} characters")
+        if not isinstance(client_id, str) or not client_id:
+            raise BadRequest("client_id is missing")
+
+        # A resend after a dropped connection: same answer, nothing redone.
+        old = await self.store.find_client_message(client_id)
+        if old:
+            await ws.send_json(_ack(client_id, old["chat_id"], old["id"], old["route"],
+                                    old["route_model"], old["route_by"], duplicate=True))
+            return
+
+        mode = msg.get("mode")
+        if mode is not None and mode not in db.MODES:
+            raise BadRequest(f"mode must be one of {', '.join(db.MODES)}")
+        chat_id, stored_mode = await self.store.ensure_chat(msg.get("chat_id"), mode or "auto")
+        if mode and mode != stored_mode:
+            await self.store.set_mode(chat_id, mode)
+        mode = mode or stored_mode
+
+        try:
+            route, model, route_by, result = await self.route(text, mode)
+        except RouteError as e:
+            await ws.send_json({"type": "chat.error", "client_id": client_id,
+                                "chat_id": str(chat_id), "text": str(e)})
+            return
+        mid = await self.store.add_message(chat_id, "riley", text, client_id=client_id,
+                                           route=route, route_model=model, route_by=route_by,
+                                           router=result)
+        ack = _ack(client_id, chat_id, mid, route, model, route_by)
+        await ws.send_json(ack)
+        await self.broadcast_except(ws, {**ack, "type": "chat.message", "text": text})
+        if route == "flint":
+            self._spawn(self.ask_flint(chat_id, mid))
+
+    async def broadcast_except(self, ws, event):
+        for other in list(self.clients):
+            if other is not ws:
+                try:
+                    await other.send_json(event)
+                except Exception:  # noqa: BLE001
+                    self.clients.discard(other)
+
+    async def ask_flint(self, chat_id, mid):
+        history = await self.store.history(chat_id, before=mid)
+        messages = [
+            {"role": "user" if author == "riley" else "assistant", "content": text}
+            for author, text in history
+        ]
+
+        async def emit(stage, **fields):
+            if stage == "delta":
+                event = {"type": "chat.delta", "message_id": str(mid), **fields}
+            else:
+                event = {"type": "flint.stage", "message_id": str(mid), "stage": stage, **fields}
+            await self.broadcast(event)
+
+        try:
+            answer = await self.flint.ask(messages, emit, priority=CHAT)
+        except FlintError as e:
+            await self.broadcast({"type": "chat.error", "message_id": str(mid),
+                                  "chat_id": str(chat_id), "text": str(e)})
+            return
+        rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid)
+        await self.broadcast({"type": "chat.reply", "chat_id": str(chat_id), "reply_to": str(mid),
+                              "message_id": str(rid), "author": "flint", "text": answer})
+
+    async def phone_reply(self, msg):
+        model = msg.get("model")
+        text = msg.get("text")
+        if model not in ("fast", "smart"):
+            raise BadRequest("model must be fast or smart")
+        if not isinstance(text, str) or not text.strip():
+            raise BadRequest("text is empty")
+        try:
+            asked = await self.store.get_message(msg.get("reply_to"))
+        except (ValueError, TypeError):
+            asked = None
+        if not asked or asked["author"] != "riley":
+            raise BadRequest("reply_to is not one of Riley's messages")
+        rid = await self.store.add_message(asked["chat_id"], f"phone-{model}", text,
+                                           reply_to=asked["id"])
+        await self.broadcast({"type": "chat.reply", "chat_id": str(asked["chat_id"]),
+                              "reply_to": str(asked["id"]), "message_id": str(rid),
+                              "author": f"phone-{model}", "text": text})
+
+
+class BadRequest(Exception):
+    pass
+
+
+class RouteError(Exception):
+    pass
+
+
+def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False):
+    ack = {"type": "chat.ack", "client_id": client_id, "chat_id": str(chat_id),
+           "message_id": str(mid), "route": route, "model": model, "route_by": route_by}
+    if duplicate:
+        ack["duplicate"] = True
+    return ack
+
+
+def create_app(settings=None):
+    hub = Hub(settings or Settings())
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        await hub.startup()
+        try:
+            yield
+        finally:
+            await hub.shutdown()
+
+    app = FastAPI(title="Cassini hub", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.hub = hub
+
+    @app.get("/v1/health")
+    async def health():
+        return {"status": "ok", "flint": hub.flint.state, "up_since": hub.started}
+
+    @app.websocket("/v1/ws")
+    async def ws_endpoint(ws: WebSocket):
+        t0 = time.perf_counter()
+        await ws.accept()
+        conn = Conn(ws)
+        auth = await hub.auth.state()
+        await ws.send_json({
+            "type": "ready",
+            "hub": "ok",
+            "flint": hub.flint.state,
+            "auto_phone_model": hub.s.auto_phone_model,
+            "auth": {"signed_in": False, **auth},
+            "server_ms": round((time.perf_counter() - t0) * 1000, 2),
+        })
+        try:
+            while True:
+                msg = await ws.receive_json()
+                if not isinstance(msg, dict):
+                    await ws.send_json({"type": "error", "text": "send a JSON object"})
+                    continue
+                try:
+                    await hub.handle(conn, msg)
+                except BadRequest as e:
+                    await ws.send_json({"type": "error", "for": msg.get("type"),
+                                        "client_id": msg.get("client_id"), "text": str(e)})
+        except WebSocketDisconnect:
+            pass
+        except ValueError:
+            with contextlib.suppress(Exception):
+                await ws.close(code=1003)
+        finally:
+            hub.clients.discard(ws)
+            if conn.token:
+                with contextlib.suppress(Exception):
+                    await hub.auth.touch(conn.token)
+
+    return app
+
