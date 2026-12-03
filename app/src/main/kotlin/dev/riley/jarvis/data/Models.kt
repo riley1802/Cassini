@@ -13,7 +13,14 @@ data class ChatMessage(
     /** True when the message was spoken, shown with a small waveform mark. */
     val spoken: Boolean = false,
     val attachments: List<Attachment> = emptyList(),
+    /** A reply still on its way: [text] is Flint's stage ("Loading model") until the answer starts. */
+    val pending: Boolean = false,
 )
+
+/** The per-chat switch: let the router pick, or send to one model. */
+enum class ChatMode(val wire: String, val label: String) {
+    Auto("auto", "Auto"), Fast("fast", "Fast"), Smart("smart", "Smart"), Flint("flint", "Flint"),
+}
 
 /**
  * A photo or file the user attached. The bytes live in the app's own storage at [path], so the

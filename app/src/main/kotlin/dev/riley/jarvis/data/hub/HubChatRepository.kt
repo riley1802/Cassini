@@ -1,0 +1,175 @@
+package dev.riley.jarvis.data.hub
+
+import android.content.SharedPreferences
+import dev.riley.jarvis.data.Attachment
+import dev.riley.jarvis.data.Author
+import dev.riley.jarvis.data.Channel
+import dev.riley.jarvis.data.ChatMessage
+import dev.riley.jarvis.data.ChatMode
+import dev.riley.jarvis.data.ChatRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+/** Where the hub's chat id for the Everything channel is kept between launches (it isn't secret). */
+interface ChatIdStore {
+    fun load(): String?
+    fun save(chatId: String)
+}
+
+class PrefsChatIdStore(private val prefs: SharedPreferences) : ChatIdStore {
+    override fun load(): String? = prefs.getString(KEY, null)
+    override fun save(chatId: String) = prefs.edit().putString(KEY, chatId).apply()
+    private companion object { const val KEY = "hub_chat_id" }
+}
+
+/**
+ * The chat, talking to the hub. Riley's message shows at once; Flint's answer appears under it
+ * as a pending bubble that shows each stage the hub reports, then fills in as the answer streams.
+ *
+ * The hub keeps no history for the app yet, so the screen starts empty each launch. Every
+ * channel goes to one hub chat for now, as there is only the Everything channel.
+ */
+class HubChatRepository(
+    frames: Flow<HubIn>,
+    private val sendChat: (HubOut.ChatSend) -> Unit,
+    private val chatIds: ChatIdStore,
+    scope: CoroutineScope,
+) : ChatRepository {
+    constructor(hub: HubClient, chatIds: ChatIdStore, scope: CoroutineScope) :
+        this(hub.frames, hub::sendChat, chatIds, scope)
+
+    private val ids = AtomicLong(0)
+    private val state = MutableStateFlow<List<ChatMessage>>(emptyList())
+    override val messages: StateFlow<List<ChatMessage>> = state.asStateFlow()
+
+    private val _mode = MutableStateFlow(ChatMode.Auto)
+    override val mode: StateFlow<ChatMode> = _mode.asStateFlow()
+
+    private val lock = Any()
+    private var chatId: String? = chatIds.load()
+    /** Riley's messages by client id, so an ack can tie the hub's message id to the bubble. */
+    private val byClientId = HashMap<String, Long>()
+    /** The channel each of Riley's hub message ids was sent from. */
+    private val channelOf = HashMap<String, Long>()
+    /** The pending or finished reply bubble for each of Riley's hub message ids. */
+    private val replyFor = HashMap<String, Long>()
+    private var toldAboutFiles = false
+
+    init {
+        scope.launch { frames.collect(::onFrame) }
+    }
+
+    override fun setMode(mode: ChatMode) { _mode.value = mode }
+
+    override fun send(channelId: Long, text: String, spoken: Boolean, attachments: List<Attachment>) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() && attachments.isEmpty()) return
+        val clientId = UUID.randomUUID().toString()
+        val out = synchronized(lock) {
+            val local = ids.incrementAndGet()
+            byClientId[clientId] = local
+            add(ChatMessage(local, channelId, Author.User, trimmed, spoken, attachments))
+            if (attachments.isNotEmpty() && !toldAboutFiles) {
+                toldAboutFiles = true
+                note(channelId, "Photos and files stay on the phone for now; only the text goes to the hub.")
+            }
+            if (trimmed.isEmpty()) return
+            HubOut.ChatSend(clientId, trimmed, chatId, _mode.value)
+        }
+        sendChat(out)
+    }
+
+    private fun onFrame(frame: HubIn) {
+        synchronized(lock) { onFrameLocked(frame) }
+    }
+
+    private fun onFrameLocked(frame: HubIn) {
+        when (frame) {
+            is HubIn.ChatAck -> {
+                if (chatId != frame.chatId) {
+                    chatId = frame.chatId
+                    chatIds.save(frame.chatId)
+                }
+                val local = byClientId[frame.clientId] ?: return
+                val channel = state.value.firstOrNull { it.id == local }?.channelId ?: return
+                channelOf[frame.messageId] = channel
+                if (frame.route == "phone" && !frame.duplicate) {
+                    note(
+                        channel,
+                        "The router sent this one to the phone's own model, which isn't in the app yet, " +
+                            "so it has no answer. Set this chat to Flint to send everything there.",
+                    )
+                }
+            }
+            is HubIn.ChatMessage -> {
+                // Sent from another device on the same hub chat.
+                if (frame.chatId != chatId) return
+                val channel = state.value.lastOrNull()?.channelId ?: Channel.EVERYTHING_ID
+                channelOf[frame.messageId] = channel
+                add(ChatMessage(ids.incrementAndGet(), channel, Author.User, frame.text))
+            }
+            is HubIn.FlintStage -> {
+                val channel = channelOf[frame.messageId] ?: return
+                if (frame.stage == "writing") return
+                upsertReply(frame.messageId, channel) { it.copy(text = stageLabel(frame.stage, frame.position), pending = true) }
+            }
+            is HubIn.ChatDelta -> {
+                val channel = channelOf[frame.messageId] ?: return
+                upsertReply(frame.messageId, channel) {
+                    it.copy(text = if (it.pending) frame.text else it.text + frame.text, pending = false)
+                }
+            }
+            is HubIn.ChatReply -> {
+                val channel = channelOf[frame.replyTo] ?: return
+                upsertReply(frame.replyTo, channel) { it.copy(text = frame.text, pending = false) }
+            }
+            is HubIn.ChatError -> {
+                val channel = frame.messageId?.let { channelOf[it] }
+                    ?: frame.clientId?.let { cid -> byClientId[cid]?.let { id -> state.value.firstOrNull { it.id == id }?.channelId } }
+                    ?: return
+                val mid = frame.messageId
+                if (mid != null && replyFor.containsKey(mid)) {
+                    upsertReply(mid, channel) { it.copy(text = frame.text, pending = false) }
+                } else {
+                    note(channel, frame.text)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun upsertReply(riley: String, channel: Long, change: (ChatMessage) -> ChatMessage) {
+        val existing = replyFor[riley]
+        if (existing == null) {
+            val id = ids.incrementAndGet()
+            replyFor[riley] = id
+            add(change(ChatMessage(id, channel, Author.Jarvis, "", pending = true)))
+        } else {
+            state.update { all -> all.map { if (it.id == existing) change(it) else it } }
+        }
+    }
+
+    private fun note(channel: Long, text: String) = add(ChatMessage(ids.incrementAndGet(), channel, Author.Jarvis, text))
+
+    private fun add(message: ChatMessage) = state.update { it + message }
+
+    companion object {
+        /** Each stage as PROTOCOL.md says to show it. */
+        fun stageLabel(stage: String, position: Int?): String = when (stage) {
+            "queued" -> if (position == null || position <= 1) "Queued, you're next" else "Queued, ${position - 1} ahead of you"
+            "starting" -> "Starting"
+            "server_up" -> "Server up"
+            "loading" -> "Loading model"
+            "ready" -> "Ready"
+            "thinking" -> "Thinking"
+            else -> stage.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        }
+    }
+}

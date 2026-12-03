@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import dev.riley.jarvis.data.Attachment
 import dev.riley.jarvis.data.Channel
 import dev.riley.jarvis.data.ChatMessage
+import dev.riley.jarvis.data.ChatMode
 import dev.riley.jarvis.data.ChatRepository
 import dev.riley.jarvis.data.VoiceController
 import dev.riley.jarvis.data.VoiceState
@@ -40,6 +41,10 @@ class ChatViewModel(
         combine(chat.messages, _channelId) { all, id -> all.filter { it.channelId == id } }
             .stateIn(viewModelScope, SharingStarted.Eagerly, chat.messages.value.filter { it.channelId == _channelId.value })
     val voiceState: StateFlow<VoiceState> = voice.state
+
+    /** The chat's switch (Auto, Fast, Smart, Flint). */
+    val mode: StateFlow<ChatMode> = chat.mode
+    fun setMode(mode: ChatMode) = chat.setMode(mode)
 
     private val _draft = MutableStateFlow("")
     val draft: StateFlow<String> = _draft.asStateFlow()

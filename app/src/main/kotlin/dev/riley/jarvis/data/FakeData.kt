@@ -29,6 +29,10 @@ class FakeChatRepository(private val scope: CoroutineScope) : ChatRepository {
     )
     override val messages: StateFlow<List<ChatMessage>> = state.asStateFlow()
 
+    private val _mode = MutableStateFlow(ChatMode.Auto)
+    override val mode: StateFlow<ChatMode> = _mode.asStateFlow()
+    override fun setMode(mode: ChatMode) { _mode.value = mode }
+
     override fun send(channelId: Long, text: String, spoken: Boolean, attachments: List<Attachment>) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachments.isEmpty()) return

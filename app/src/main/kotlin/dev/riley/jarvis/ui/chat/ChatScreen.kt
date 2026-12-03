@@ -54,6 +54,8 @@ import dev.riley.jarvis.ui.icons.JarvisIcons
 import dev.riley.jarvis.ui.theme.JarvisMotion
 import dev.riley.jarvis.ui.theme.JarvisShapes
 import dev.riley.jarvis.ui.theme.JarvisTheme
+import dev.riley.jarvis.ui.components.pressable
+import dev.riley.jarvis.data.ChatMode
 import kotlinx.coroutines.delay
 
 /**
@@ -78,6 +80,8 @@ fun ChatScreen(
     onToggleMute: () -> Unit,
     onEndVoice: () -> Unit,
     modifier: Modifier = Modifier,
+    mode: ChatMode = ChatMode.Auto,
+    onMode: (ChatMode) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
@@ -124,6 +128,7 @@ fun ChatScreen(
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(4.dp).testTag("chatError"),
             )
         }
+        ModeSwitch(mode, onMode)
         PendingAttachments(pending, importing, onRemoveAttachment)
         InputRow(
             draft = draft,
@@ -165,7 +170,16 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(top = 3.dp, end = 6.dp).size(14.dp),
                 )
             }
-            Text(message.text, style = JarvisTheme.type.body, color = if (mine) c.onChrome else c.textPrimary)
+            Text(
+                message.text,
+                style = JarvisTheme.type.body,
+                color = when {
+                    mine -> c.onChrome
+                    message.pending -> c.textSecondary
+                    else -> c.textPrimary
+                },
+                modifier = if (message.pending) Modifier.testTag("bubblePending") else Modifier,
+            )
         }
         }
     }
@@ -262,3 +276,28 @@ private fun InputRow(
 private enum class InputMode { Idle, Send, Voice }
 
 private const val ErrorShownMs = 3000L
+
+/** The chat's switch: Auto lets the router pick; the others send every message to one model. */
+@Composable
+private fun ModeSwitch(mode: ChatMode, onMode: (ChatMode) -> Unit) {
+    val c = JarvisTheme.colors
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).testTag("modeSwitch"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ChatMode.entries.forEach { m ->
+            val on = m == mode
+            Box(
+                Modifier
+                    .pressable(onClick = { onMode(m) }, pressedScale = 0.96f)
+                    .clip(JarvisShapes.chip)
+                    .background(if (on) metal(c.steelTop, c.steelBottom) else metal(c.background, c.background))
+                    .border(1.dp, if (on) c.outlineStrong else c.outline, JarvisShapes.chip)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .testTag("mode:${m.wire}"),
+            ) {
+                Text(m.label, style = JarvisTheme.type.caption, color = if (on) c.textPrimary else c.textSecondary)
+            }
+        }
+    }
+}

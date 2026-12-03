@@ -5,7 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import dev.riley.jarvis.app.JarvisApplication
-import dev.riley.jarvis.ui.shell.JarvisApp
+import dev.riley.jarvis.data.hub.CredentialPasskeys
+import dev.riley.jarvis.ui.shell.CassiniRoot
 import dev.riley.jarvis.ui.theme.JarvisTheme
 
 class MainActivity : ComponentActivity() {
@@ -13,6 +14,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val graph = (application as JarvisApplication).graph
-        setContent { JarvisTheme { JarvisApp(graph) } }
+        val passkeys = CredentialPasskeys(this)
+        setContent { JarvisTheme { CassiniRoot(graph, passkeys) } }
     }
 }

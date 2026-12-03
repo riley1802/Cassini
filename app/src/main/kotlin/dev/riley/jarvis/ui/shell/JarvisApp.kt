@@ -21,6 +21,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.riley.jarvis.app.AppGraph
@@ -50,7 +54,7 @@ enum class Overlay { None, Sessions, Settings, AddToChat }
  * Owns only navigation state; each screen's data comes from its ViewModel.
  */
 @Composable
-fun JarvisApp(graph: AppGraph) {
+fun JarvisApp(graph: AppGraph, hubNote: String? = null) {
     val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments) }
     val tasksVm = viewModel { TasksViewModel(graph.tasks) }
     val settingsVm = viewModel { SettingsViewModel(graph.settings) }
@@ -97,6 +101,14 @@ fun JarvisApp(graph: AppGraph) {
                     onToggleMute = chatVm::toggleMute,
                     onEndVoice = chatVm::endVoice,
                 )
+                if (hubNote != null) {
+                    Text(
+                        hubNote,
+                        style = JarvisTheme.type.caption,
+                        color = JarvisTheme.colors.textSecondary,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp).testTag("hubNote"),
+                    )
+                }
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
@@ -172,6 +184,7 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
     val pending by vm.pending.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
+    val mode by vm.mode.collectAsStateWithLifecycle()
     ChatScreen(
         messages = messages,
         draft = draft,
@@ -188,6 +201,8 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
         onStartVoice = vm::startVoice,
         onToggleMute = vm::toggleMute,
         onEndVoice = vm::endVoice,
+        mode = mode,
+        onMode = vm::setMode,
     )
 }
 

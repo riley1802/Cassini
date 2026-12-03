@@ -10,6 +10,10 @@ interface ChatRepository {
     /** Every message in every channel; screens filter by [ChatMessage.channelId]. */
     val messages: StateFlow<List<ChatMessage>>
     fun send(channelId: Long, text: String, spoken: Boolean = false, attachments: List<Attachment> = emptyList())
+
+    /** The chat's switch: Auto lets the router pick the phone's model or Flint. */
+    val mode: StateFlow<ChatMode>
+    fun setMode(mode: ChatMode)
 }
 
 interface TaskRepository {
