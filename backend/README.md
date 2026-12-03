@@ -1,0 +1,27 @@
+# Cassini backend
+
+The code for the parts of Cassini that run on the NixOS desktop. This repo is
+where the code lives; Nix-forge (riley1802/Nix-forge) pins this repo and
+builds, configures and deploys it. Nothing here runs on its own.
+
+| Folder | What it is | Its NixOS module in Nix-forge |
+|---|---|---|
+| `hub/` | The app's server: sign-in (PIN, passkey), chat, the queue to Flint. `PROTOCOL.md` is the app-to-hub protocol. | `modules/services/jarvis-hub/` |
+| `router/` | Picks the phone's model or Flint for each message (SetFit). `examples.toml` is its training data. | `modules/services/message-router/` |
+| `voice/` | Chatterbox Turbo text-to-speech, with Cassini's voice sample. | `modules/services/jarvis-voice/` |
+
+Ports, users, secrets, GPU limits and schedules are set in those modules, not
+here. Secrets never go in this repo.
+
+## Tests
+
+The hub's tests start a throwaway Postgres, a fake Flint and a fake router on
+loopback, then run the real hub against them:
+
+```
+nix-shell backend/hub/shell.nix --run 'cd backend/hub && python3 -m pytest -q'
+```
+
+GitHub runs them on every push that touches `backend/`
+(`.github/workflows/backend.yml`), and Nix-forge runs them again before any
+deploy.

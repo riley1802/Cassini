@@ -16,21 +16,21 @@ the desktop and are deployed by Nix-forge (listed below).
 - The Android app itself (`app/`), its build and its signed releases
   (`.github/workflows/build.yml`).
 
-## Still in Nix-forge (riley1802/Nix-forge)
+## The backend
 
-These run on the desktop, so Nix-forge builds and deploys them. Whether
-their code moves here is Riley's call; until then, Nix-forge is the source
-for them.
+The code for the desktop pieces (the hub, the message router and the voice)
+is in [`backend/`](../backend/README.md). Nix-forge (riley1802/Nix-forge)
+pins this repo and deploys that code; its modules hold only how each piece
+runs on the desktop.
+
+## Only in Nix-forge
+
+These are desktop setup with no code of their own, so they stay there.
 
 | Piece | Where in Nix-forge | What it is |
 |---|---|---|
-| Hub | `modules/services/jarvis-hub/` (code, tests, `PROTOCOL.md`), `checks/jarvis-hub.nix` | The app's server: sign-in, chat, Flint |
-| Message router | `modules/services/message-router/` | Picks the phone's model or Flint for each message |
-| Voice | `modules/services/jarvis-voice/` | Chatterbox Turbo text-to-speech |
+| Hub, router and voice setup | `modules/services/jarvis-hub/`, `message-router/`, `jarvis-voice/` | How each runs on the desktop |
 | Ears | `modules/services/nemotron-speech.nix` | Live speech-to-text |
 | Transcription | `modules/services/fluid-speech.nix` | On-demand speech-to-text, off for now |
-| Signing key | `modules/services/cassini-signing-key/` | Encrypted key; stays in Nix-forge |
+| Signing key | `modules/services/cassini-signing-key/` | Encrypted key |
 | Release runner | `modules/services/cassini-release/` | Signs releases on the desktop |
-
-The signing key and the runner stay in Nix-forge for good: the key is a
-secret and the runner is part of the desktop's setup.

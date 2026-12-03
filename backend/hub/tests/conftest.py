@@ -1,0 +1,198 @@
+"""Test harness: a throwaway Postgres, a fake Flint, a fake router, and the
+real hub, each a real server on 127.0.0.1, so the WebSocket, the HTTP
+streaming and the SQL are all exercised as they run on the desktop."""
+
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+import pytest
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from hub.app import Settings, create_app  # noqa: E402
+from hub.auth import android_origin  # noqa: E402
+
+# The app's signing certificate and the relying party, as the tests use them.
+TEST_CERT = hashlib.sha256(b"test signing certificate").hexdigest()
+TEST_RP_ID = "hub.test"
+TEST_ORIGIN = android_origin(TEST_CERT)
+TEST_PIN = "4711"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# ------------------------------------------------------------ Postgres
+
+
+@pytest.fixture(scope="session")
+def pg():
+    root = Path(tempfile.mkdtemp(prefix="hub-pg-"))
+    data, sock = root / "data", root / "sock"
+    sock.mkdir()
+    subprocess.run(["initdb", "-D", str(data), "-U", "postgres", "--auth=trust", "-E", "UTF8"],
+                   check=True, capture_output=True)
+    subprocess.run(["pg_ctl", "-D", str(data), "-w", "-l", str(root / "log"), "start",
+                    "-o", f"-k {sock} -c listen_addresses=''"],
+                   check=True, capture_output=True)
+    try:
+        yield sock
+    finally:
+        subprocess.run(["pg_ctl", "-D", str(data), "-m", "immediate", "stop"], capture_output=True)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@pytest.fixture
+def dsn(pg):
+    name = "t_" + uuid.uuid4().hex[:12]
+    subprocess.run(["createdb", "-h", str(pg), "-U", "postgres", name], check=True)
+    return f"postgresql://postgres@/{name}?host={pg}"
+
+
+# ------------------------------------------------------------ fake Flint
+
+
+class FakeFlint:
+    """llama-server's endpoints, as far as the hub uses them."""
+
+    def __init__(self):
+        self.state = "ready"  # ready | asleep | loading
+        self.load_seconds = 0.3
+        self.think = ["Let me", " think."]
+        self.answer = ["Hello", " from", " Flint."]
+        self.chunk_delay = 0.01
+        self.hold = None  # an asyncio.Event a chat waits on, to keep Flint busy
+        self.requests = []
+        self.key = "test-key"
+        app = FastAPI()
+        self.app = app
+
+        @app.get("/health")
+        async def health():
+            if self.state == "loading":
+                return JSONResponse({"error": {"code": 503, "message": "Loading model"}}, 503)
+            return {"status": "ok"}
+
+        @app.get("/props")
+        async def props():
+            return {"is_sleeping": self.state == "asleep"}
+
+        @app.get("/v1/models")
+        async def models():
+            return {"data": [{"id": "flint-test"}]}
+
+        @app.post("/v1/chat/completions")
+        async def chat(request: Request):
+            if request.headers.get("authorization") != f"Bearer {self.key}":
+                return JSONResponse({"error": "bad key"}, 401)
+            body = await request.json()
+            self.requests.append(body)
+
+            async def stream():
+                if self.state in ("asleep", "loading"):
+                    self.state = "loading"
+                    await asyncio.sleep(self.load_seconds)
+                    self.state = "ready"
+                if self.hold is not None:
+                    await self.hold.wait()
+                for t in self.think:
+                    yield _sse({"choices": [{"delta": {"reasoning_content": t}}]})
+                    await asyncio.sleep(self.chunk_delay)
+                for t in self.answer:
+                    yield _sse({"choices": [{"delta": {"content": t}}]})
+                    await asyncio.sleep(self.chunk_delay)
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+def _sse(obj):
+    return f"data: {json.dumps(obj)}\n\n"
+
+
+def fake_router_app(calls):
+    app = FastAPI()
+
+    @app.post("/route")
+    async def route(request: Request):
+        text = (await request.json())["text"]
+        calls.append(text)
+        route = "flint" if "hard" in text.lower() else "phone"
+        return {"route": route, "confidence": 0.97, "ms": 50.0, "model": "test"}
+
+    return app
+
+
+async def serve(app, port):
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
+                                           lifespan="on"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        if task.done():
+            task.result()
+            raise RuntimeError("server stopped before it started (see its log above)")
+        await asyncio.sleep(0.02)
+    return server, task
+
+
+@pytest.fixture
+async def stack(dsn):
+    """Starts fake Flint, fake router and the hub. Yields a namespace."""
+    flint = FakeFlint()
+    router_calls = []
+    flint_port, router_port, hub_port = free_port(), free_port(), free_port()
+    key_dir = Path(tempfile.mkdtemp())
+    (key_dir / "key").write_text(flint.key + "\n")
+    settings = Settings({
+        "JARVIS_DB_DSN": dsn,
+        "JARVIS_ROUTER_URL": f"http://127.0.0.1:{router_port}",
+        "JARVIS_FLINT_URL": f"http://127.0.0.1:{flint_port}",
+        "JARVIS_FLINT_KEY_FILE": str(key_dir / "key"),
+        "JARVIS_FLINT_START_TIMEOUT": "2",
+        "JARVIS_FLINT_WATCH_EVERY": "0.2",
+        "JARVIS_RP_ID": TEST_RP_ID,
+        "JARVIS_APP_CERTS": TEST_CERT,
+    })
+    servers = []
+    servers.append(await serve(flint.app, flint_port))
+    servers.append(await serve(fake_router_app(router_calls), router_port))
+    hub_app = create_app(settings)
+    servers.append(await serve(hub_app, hub_port))
+
+    class S:
+        pass
+
+    s = S()
+    s.flint, s.flint_server = flint, servers[0][0]
+    s.router_calls = router_calls
+    s.url = f"ws://127.0.0.1:{hub_port}/v1/ws"
+    s.http = f"http://127.0.0.1:{hub_port}"
+    s.hub = hub_app.state.hub
+    s.dsn = dsn
+    s.pin = TEST_PIN
+    await s.hub.auth.set_pin(TEST_PIN)
+    try:
+        yield s
+    finally:
+        for server, task in reversed(servers):
+            server.should_exit = True
+            await task
+        shutil.rmtree(key_dir, ignore_errors=True)
+
+
+os.environ.setdefault("PGCONNECT_TIMEOUT", "5")

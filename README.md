@@ -16,6 +16,11 @@ to the Cassini hub on the NixOS desktop.
 - Every release is signed with the same key, so each one installs as an update
   over the last, and the hub's passkey check accepts it.
 
+## Backend
+
+The code for the desktop side (the hub, the message router and the voice) is
+in [`backend/`](backend/README.md). Nix-forge deploys it to the desktop.
+
 ## Docs
 
 The plan, design notes and research are in [`docs/`](docs/README.md).
