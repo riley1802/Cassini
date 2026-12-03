@@ -58,13 +58,20 @@ dependencies {
     implementation(libs.compose.animation)
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.org.json)
+    testImplementation(libs.okhttp.mockwebserver)
 
     // On-device UI tests (emulator or phone). Not resolvable in the build container, which
     // has no Google Maven access; run with `gradle connectedDebugAndroidTest` on the desktop.
     androidTestImplementation(libs.compose.ui.test.junit4)
+    // Declares the empty activity the UI tests draw into (debug builds only).
+    debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
 }

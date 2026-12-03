@@ -1,5 +1,6 @@
 package dev.riley.jarvis
 
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsSelected
@@ -11,14 +12,25 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.riley.jarvis.app.AppGraph
+import dev.riley.jarvis.ui.shell.JarvisApp
+import dev.riley.jarvis.ui.theme.JarvisTheme
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** One test per main screen, driving the real app with its fake data. */
+/**
+ * One test per main screen, driving the app past sign-in with its sample data. Sign-in itself
+ * needs the hub, so it is tested on the JVM against a stand-in hub (SignInViewModelTest).
+ */
 @RunWith(AndroidJUnit4::class)
 class ScreensTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Before fun showApp() {
+        rule.setContent { JarvisTheme { JarvisApp(AppGraph(rule.activity, sampleChat = true)) } }
+    }
 
     @Test fun chat_sendsAMessageAndGetsAReply() {
         rule.onNodeWithTag("endVoice").performClick() // the fake starts in a voice session

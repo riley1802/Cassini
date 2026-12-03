@@ -88,6 +88,14 @@ object JarvisIcons {
         "M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.8a6 6 0 0 1-5-2.7l-2-3.1a1.5 1.5 0 0 1 2.4-1.8L9 15",
     )
     val ShieldCheck = stroke("ShieldCheck", "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", "M9 12l2.2 2.2L15.5 10")
+    val Backspace = stroke("Backspace", "M9 6h11v12H9l-6-6z", "M12.5 9.5l5 5", "M17.5 9.5l-5 5")
+    val Fingerprint = stroke(
+        "Fingerprint",
+        "M5.5 9.5a7 7 0 0 1 13 0",
+        "M7.5 19a8 8 0 0 1-1.5-5a6 6 0 0 1 12 0v1",
+        "M9.5 20a6 6 0 0 1-1-3.5V14a3.5 3.5 0 0 1 7 0v1.5",
+        "M12 14v2.5c0 1.5.6 2.8 1.5 3.8",
+    )
     val Lock = stroke("Lock", "M6 11h12v9.5H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3")
     val Grid = stroke("Grid", "M4.5 4.5h6v6h-6z", "M4.5 13.5h6v6h-6z", "M13.5 13.5h6v6h-6z", "M14.5 4.5h4v4h-4z")
     val Play = stroke("Play", CIRCLE, "M10 8.5l5.5 3.5-5.5 3.5z")

@@ -17,6 +17,9 @@ import dev.riley.jarvis.data.SettingsRepository
 import dev.riley.jarvis.data.TaskRepository
 import dev.riley.jarvis.data.VoiceController
 import dev.riley.jarvis.data.WorkspaceRepository
+import dev.riley.jarvis.data.hub.HubChatRepository
+import dev.riley.jarvis.data.hub.HubClient
+import dev.riley.jarvis.data.hub.PrefsChatIdStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,10 +28,17 @@ import kotlinx.coroutines.SupervisorJob
  * Hand-wired dependencies. Swapping a fake for the real backend is a one-line change here,
  * and nothing in the UI layer needs to know.
  */
-class AppGraph(context: Context) {
+class AppGraph(context: Context, sampleChat: Boolean = false) {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    val chat: ChatRepository = FakeChatRepository(appScope)
+    /** The one connection to the hub; sign-in and chat both go through it. */
+    val hub = HubClient(appScope)
+    /** The hub's chat; [sampleChat] swaps in the old placeholder chat for the on-device UI tests. */
+    val chat: ChatRepository = if (sampleChat) FakeChatRepository(appScope) else HubChatRepository(
+        hub,
+        PrefsChatIdStore(context.applicationContext.getSharedPreferences("hub", Context.MODE_PRIVATE)),
+        appScope,
+    )
     val tasks: TaskRepository = FakeTaskRepository()
     val schedule: ScheduleRepository = FakeScheduleRepository()
     val workspace: WorkspaceRepository = FakeWorkspaceRepository()

@@ -6,6 +6,7 @@ import dev.riley.jarvis.data.Attachment
 import dev.riley.jarvis.data.Author
 import dev.riley.jarvis.data.Channel
 import dev.riley.jarvis.data.ChatMessage
+import dev.riley.jarvis.data.ChatMode
 import dev.riley.jarvis.data.ChatRepository
 import dev.riley.jarvis.data.VoiceController
 import dev.riley.jarvis.data.VoiceState
@@ -35,6 +36,8 @@ class ChatViewModelTest {
             sent += text to attachments
             sentTo += channelId
         }
+        override val mode = MutableStateFlow(ChatMode.Auto)
+        override fun setMode(mode: ChatMode) { this.mode.value = mode }
     }
 
     private class StubVoice : VoiceController {
