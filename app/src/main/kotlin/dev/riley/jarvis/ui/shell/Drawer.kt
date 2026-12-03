@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.riley.jarvis.data.Channel
 import dev.riley.jarvis.ui.components.LogoMark
@@ -49,6 +50,13 @@ import kotlinx.coroutines.launch
 
 private const val DrawerFraction = 0.8f
 private val EdgeGrab = 20.dp
+private val OpenCorner = 6.dp
+
+/**
+ * The page's corner radius at drawer [progress]. The settle spring dips a hair below 0 as the
+ * drawer closes, and a negative corner throws while drawing, so progress is held to 0..1 here.
+ */
+internal fun drawerCorner(progress: Float): Dp = OpenCorner * progress.coerceIn(0f, 1f)
 
 /**
  * The side drawer the way the reference does it: the menu does not slide over the page, the page
@@ -90,7 +98,7 @@ fun DrawerLayout(
                 .testTag("drawer"),
         ) { drawer() }
 
-        val radius = 6.dp * progress.value
+        val radius = drawerCorner(progress.value)
         Box(
             Modifier
                 .fillMaxSize()
