@@ -18,7 +18,14 @@ interface ChatRepository {
 
 interface TaskRepository {
     val tasks: StateFlow<List<JarvisTask>>
+    /** Adds one of Riley's own to-dos. */
     fun add(title: String)
+    /** Ticks a task done, or puts it back as it was. */
+    fun setDone(id: String, done: Boolean)
+    /** Deletes one of Riley's own to-dos for good (the screen holds it back for Undo first). */
+    fun delete(id: String)
+    /** A short line to show above the list when something didn't go through, else null. */
+    val notice: StateFlow<String?>
 }
 
 interface ScheduleRepository {

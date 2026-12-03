@@ -50,22 +50,40 @@ class FakeChatRepository(private val scope: CoroutineScope) : ChatRepository {
 class FakeTaskRepository : TaskRepository {
     private val state = MutableStateFlow(
         listOf(
-            JarvisTask(1, "Pick ASR and vision models for the desktop", TaskStatus.NeedsInput, "Your call: Fluid or Nemotron for speech", "now"),
-            JarvisTask(2, "Auto-deploy the desktop from GitHub", TaskStatus.ReadyForReview, "Pushing to main now runs the checks", "1h"),
-            JarvisTask(3, "Build the phone-or-Flint router", TaskStatus.Working, "Writing example messages for each route", "2m"),
-            JarvisTask(4, "Pick and set up Jarvis's voice", TaskStatus.NeedsInput, null, "15m"),
-            JarvisTask(5, "Fix the failed VPN service on the desktop", TaskStatus.WaitingOnSomeone, "Waiting on campus IT", "4h"),
-            JarvisTask(6, "Restructure the Nix config for statix", TaskStatus.Working, "Due Wednesday", "1d", isToday = false),
-            JarvisTask(7, "Export the Ledger Rush save", TaskStatus.Done, null, "3d", isToday = false),
+            JarvisTask("1", "Pick ASR and vision models for the desktop", TaskStatus.NeedsInput, "Your call: Fluid or Nemotron for speech", "now"),
+            JarvisTask("2", "Auto-deploy the desktop from GitHub", TaskStatus.ReadyForReview, "Pushing to main now runs the checks", "1h"),
+            JarvisTask("3", "Build the phone-or-Flint router", TaskStatus.Working, "Writing example messages for each route", "2m"),
+            JarvisTask("4", "Pick and set up Jarvis's voice", TaskStatus.NeedsInput, null, "15m"),
+            JarvisTask("5", "Fix the failed VPN service on the desktop", TaskStatus.WaitingOnSomeone, "Waiting on campus IT", "4h"),
+            JarvisTask("8", "Pick up a USB-C cable", TaskStatus.Todo, null, "3h", mine = true),
+            JarvisTask("6", "Restructure the Nix config for statix", TaskStatus.Working, "Due Wednesday", "1d", isToday = false),
+            JarvisTask("7", "Export the Ledger Rush save", TaskStatus.Done, null, "3d", isToday = false, mine = true),
         ),
     )
     override val tasks: StateFlow<List<JarvisTask>> = state.asStateFlow()
+    override val notice: StateFlow<String?> = MutableStateFlow(null)
+    /** What each ticked task was before, so un-ticking puts it back. */
+    private val before = HashMap<String, TaskStatus>()
 
     override fun add(title: String) {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return
-        state.update { listOf(JarvisTask(ids.incrementAndGet(), trimmed, TaskStatus.Working, "Just added", "now")) + it }
+        val task = JarvisTask(ids.incrementAndGet().toString(), trimmed, TaskStatus.Todo, null, "now", mine = true)
+        state.update { listOf(task) + it }
     }
+
+    override fun setDone(id: String, done: Boolean) = state.update { list ->
+        list.map { t ->
+            when {
+                t.id != id -> t
+                done && t.status != TaskStatus.Done -> { before[id] = t.status; t.copy(status = TaskStatus.Done) }
+                !done && t.status == TaskStatus.Done -> t.copy(status = before.remove(id) ?: TaskStatus.Todo)
+                else -> t
+            }
+        }
+    }
+
+    override fun delete(id: String) = state.update { list -> list.filterNot { it.id == id && it.mine } }
 }
 
 class FakeWorkspaceRepository : WorkspaceRepository {
@@ -139,14 +157,14 @@ class FakeScheduleRepository(today: java.time.LocalDate = java.time.LocalDate.no
     override val items: StateFlow<List<ScheduledItem>> = MutableStateFlow(
         listOf(
             ScheduledItem(
-                1, "Switch Flint to the faster server", ScheduleKind.AutomaticRun,
+                "1", "Switch Flint to the faster server", ScheduleKind.AutomaticRun,
                 today, java.time.LocalTime.of(17, 0), "on Minty",
             ),
-            ScheduledItem(2, "Go over the Cassini plan", ScheduleKind.Session, today, java.time.LocalTime.of(22, 0), "you and me"),
-            ScheduledItem(3, "Approve the backend plan", ScheduleKind.DueDate, today.plusDays(1)),
-            ScheduledItem(4, "Statix restructure", ScheduleKind.DueDate, today.plusDays(1), detail = "yours"),
-            ScheduledItem(5, "Morning brief", ScheduleKind.Reminder, today.plusDays(2), java.time.LocalTime.of(9, 0)),
-            ScheduledItem(6, "Set up the PIA VPN", ScheduleKind.DueDate, today.plusDays(3)),
+            ScheduledItem("2", "Go over the Cassini plan", ScheduleKind.Session, today, java.time.LocalTime.of(22, 0), "you and me"),
+            ScheduledItem("3", "Approve the backend plan", ScheduleKind.DueDate, today.plusDays(1)),
+            ScheduledItem("4", "Statix restructure", ScheduleKind.DueDate, today.plusDays(1), detail = "yours"),
+            ScheduledItem("5", "Morning brief", ScheduleKind.Reminder, today.plusDays(2), java.time.LocalTime.of(9, 0)),
+            ScheduledItem("6", "Set up the PIA VPN", ScheduleKind.DueDate, today.plusDays(3)),
         ),
     ).asStateFlow()
 }

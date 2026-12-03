@@ -211,6 +211,8 @@ private fun TasksTab(vm: TasksViewModel) {
     val tasks by vm.visible.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
+    val held by vm.held.collectAsStateWithLifecycle()
+    val notice by vm.notice.collectAsStateWithLifecycle()
     TasksScreen(
         tasks = tasks,
         filter = filter,
@@ -218,6 +220,11 @@ private fun TasksTab(vm: TasksViewModel) {
         onFilter = vm::setFilter,
         onDraftChange = vm::onDraftChange,
         onAdd = { vm.addTask() },
+        onToggleDone = vm::toggleDone,
+        onDelete = vm::delete,
+        held = held,
+        onUndo = vm::undo,
+        notice = notice,
     )
 }
 

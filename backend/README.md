@@ -6,7 +6,7 @@ builds, configures and deploys it. Nothing here runs on its own.
 
 | Folder | What it is | Its NixOS module in Nix-forge |
 |---|---|---|
-| `hub/` | The app's server: sign-in (PIN, passkey), chat, the queue to Flint. `PROTOCOL.md` is the app-to-hub protocol. | `modules/services/jarvis-hub/` |
+| `hub/` | The app's server: sign-in (PIN, passkey), chat, the queue to Flint, Tasks and Schedule. `PROTOCOL.md` is the app-to-hub protocol. | `modules/services/jarvis-hub/` |
 | `router/` | Picks the phone's model or Flint for each message (SetFit). `examples.toml` is its training data. | `modules/services/message-router/` |
 | `voice/` | Chatterbox Turbo text-to-speech, with Cassini's voice sample. | `modules/services/jarvis-voice/` |
 

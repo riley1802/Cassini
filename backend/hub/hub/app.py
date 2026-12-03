@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import os
 import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -25,8 +26,13 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from . import db
 from .auth import Auth, Challenge, Fail
 from .flint import CHAT, Flint, FlintError
+from .schedule import Timers, parse_config
 
 MAX_TEXT = 20000
+MAX_TITLE = 500
+MAX_NOTE = 2000
+SCHEDULE_DAYS = 7  # how far ahead schedule.list looks unless the app asks
+MAX_SCHEDULE_DAYS = 62
 
 
 class Settings:
@@ -45,6 +51,10 @@ class Settings:
         # Either one empty: passkeys are off and only the PIN works.
         self.rp_id = env.get("JARVIS_RP_ID", "")
         self.app_certs = [c for c in env.get("JARVIS_APP_CERTS", "").replace(",", " ").split() if c]
+        # The desktop's timers that Schedule shows as automatic runs
+        # (hub/schedule.py). Empty: Schedule shows only what was added.
+        self.schedule_timers = parse_config(env.get("JARVIS_SCHEDULE_TIMERS", ""))
+        self.systemd_analyze = env.get("JARVIS_SYSTEMD_ANALYZE", "systemd-analyze")
 
 
 class Conn:
@@ -67,6 +77,7 @@ class Hub:
         self.clients = set()
         self.tasks = set()
         self.started = None
+        self.timers = Timers(settings.schedule_timers, binary=settings.systemd_analyze)
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
@@ -225,8 +236,136 @@ class Hub:
             await self.broadcast({"type": "chat.mode", "chat_id": str(cid), "mode": mode})
         elif kind == "phone.reply":
             await self.phone_reply(msg)
+        elif kind == "tasks.list":
+            rows = await self.store.tasks()
+            await ws.send_json({"type": "tasks", "items": [task_json(r) for r in rows]})
+        elif kind == "task.add":
+            await self.task_add(ws, msg)
+        elif kind == "task.done":
+            await self.task_done(msg)
+        elif kind == "task.delete":
+            await self.task_delete(msg)
+        elif kind == "schedule.list":
+            await self.schedule_list(ws, msg)
+        elif kind == "schedule.add":
+            await self.schedule_add(ws, msg)
+        elif kind == "schedule.delete":
+            await self.schedule_delete(msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
+
+    # ------------------------------------------------------------ tasks
+
+    async def task_add(self, ws, msg):
+        """One of Riley's own to-dos, added in the app. Agents' tasks are
+        added by the hub's own code (Store.add_task), not over the socket."""
+        client_id = _client_id(msg)
+        title = _text(msg, "title", MAX_TITLE)
+        note = _text(msg, "note", MAX_NOTE, required=False)
+        old = await self.store.find_client_task(client_id)
+        if old:
+            await ws.send_json({"type": "task.ack", "client_id": client_id,
+                                "task": task_json(old), "duplicate": True})
+            return
+        row = await self.store.add_task(title, note=note, client_id=client_id)
+        task = task_json(row)
+        await ws.send_json({"type": "task.ack", "client_id": client_id, "task": task})
+        await self.broadcast_except(ws, {"type": "task.changed", "task": task})
+
+    async def task_done(self, msg):
+        """Ticks a task done, or (done: false) puts it back as it was."""
+        done = msg.get("done", True)
+        if not isinstance(done, bool):
+            raise BadRequest("done must be true or false")
+        task = await self._task(msg)
+        if done:
+            status = "done"
+        elif task["status"] != "done":
+            status = task["status"]
+        else:
+            status = await self.store.status_before_done(task["id"])
+        row = await self.store.set_task_status(task["id"], status)
+        if row is None:
+            raise BadRequest("That task is gone.")
+        await self.broadcast({"type": "task.changed", "task": task_json(row)})
+
+    async def task_delete(self, msg):
+        task = await self._task(msg)
+        if task["owner"] != "riley":
+            raise BadRequest("Only your own to-dos can be deleted. This one is an agent's work.")
+        if await self.store.delete_task(task["id"]) is None:
+            raise BadRequest("That task is gone.")
+        await self.broadcast({"type": "task.deleted", "id": str(task["id"])})
+
+    async def _task(self, msg):
+        try:
+            task = await self.store.get_task(msg.get("id"))
+        except ValueError:
+            raise BadRequest("id is not a task id") from None
+        if task is None:
+            raise BadRequest("That task is gone.")
+        return task
+
+    # ------------------------------------------------------------ schedule
+
+    async def schedule_list(self, ws, msg):
+        days = msg.get("days", SCHEDULE_DAYS)
+        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= MAX_SCHEDULE_DAYS:
+            raise BadRequest(f"days must be a whole number from 1 to {MAX_SCHEDULE_DAYS}")
+        start = date.today()
+        end = start + timedelta(days=days - 1)
+        rows = await self.store.schedule_items(start, end)
+        items = [item_json(r) for r in rows]
+        if self.timers.timers:
+            runs, ok = await self.timers.upcoming(start, end)
+            automatic = "ok" if ok else "unavailable"
+            items.extend(runs)
+            items.sort(key=lambda i: (i["date"], i["time"] or "", i["title"]))
+        else:
+            automatic = "off"
+        await ws.send_json({"type": "schedule", "from": start.isoformat(),
+                            "to": end.isoformat(), "automatic": automatic, "items": items})
+
+    async def schedule_add(self, ws, msg):
+        client_id = _client_id(msg)
+        kind = msg.get("kind")
+        if kind not in db.SCHEDULE_KINDS:
+            raise BadRequest(f"kind must be one of {', '.join(db.SCHEDULE_KINDS)}")
+        title = _text(msg, "title", MAX_TITLE)
+        detail = _text(msg, "detail", MAX_NOTE, required=False)
+        try:
+            on_date = date.fromisoformat(msg.get("date"))
+        except (TypeError, ValueError):
+            raise BadRequest("date must be YYYY-MM-DD") from None
+        at_time = None
+        if msg.get("time") is not None:
+            try:
+                at_time = datetime.strptime(msg["time"], "%H:%M").time()
+            except (TypeError, ValueError):
+                raise BadRequest("time must be HH:MM, 24-hour") from None
+        old = await self.store.find_client_item(client_id)
+        if old:
+            await ws.send_json({"type": "schedule.ack", "client_id": client_id,
+                                "item": item_json(old), "duplicate": True})
+            return
+        row = await self.store.add_schedule_item(kind, title, on_date, at_time, detail=detail,
+                                                 client_id=client_id)
+        item = item_json(row)
+        await ws.send_json({"type": "schedule.ack", "client_id": client_id, "item": item})
+        await self.broadcast_except(ws, {"type": "schedule.changed", "item": item})
+
+    async def schedule_delete(self, msg):
+        item_id = msg.get("id")
+        if isinstance(item_id, str) and item_id.startswith("run:"):
+            raise BadRequest("Automatic runs come from the desktop's timers and can't be "
+                             "deleted here.")
+        try:
+            deleted = await self.store.delete_schedule_item(item_id)
+        except ValueError:
+            raise BadRequest("id is not a schedule item id") from None
+        if not deleted:
+            raise BadRequest("That item is gone.")
+        await self.broadcast({"type": "schedule.deleted", "id": str(item_id)})
 
     async def chat_send(self, ws, msg):
         text = msg.get("text")
@@ -328,6 +467,42 @@ class RouteError(Exception):
     pass
 
 
+def _client_id(msg):
+    client_id = msg.get("client_id")
+    if not isinstance(client_id, str) or not client_id or len(client_id) > 100:
+        raise BadRequest("client_id is missing")
+    return client_id
+
+
+def _text(msg, field, limit, required=True):
+    value = msg.get(field)
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise BadRequest(f"{field} is empty")
+    value = value.strip()
+    if len(value) > limit:
+        raise BadRequest(f"{field} is longer than {limit} characters")
+    return value or None
+
+
+def _iso(t):
+    return t.isoformat() if t is not None else None
+
+
+def task_json(r):
+    return {"id": str(r["id"]), "title": r["title"], "note": r["note"], "status": r["status"],
+            "owner": r["owner"], "by": r["created_by"], "created_at": _iso(r["created_at"]),
+            "updated_at": _iso(r["updated_at"]), "done_at": _iso(r["done_at"])}
+
+
+def item_json(r):
+    return {"id": str(r["id"]), "kind": r["kind"], "title": r["title"], "detail": r["detail"],
+            "date": r["on_date"].isoformat(),
+            "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
+            "by": r["created_by"]}
+
+
 def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False):
     ack = {"type": "chat.ack", "client_id": client_id, "chat_id": str(chat_id),
            "message_id": str(mid), "route": route, "model": model, "route_by": route_by}
@@ -377,8 +552,11 @@ def create_app(settings=None):
                 try:
                     await hub.handle(conn, msg)
                 except BadRequest as e:
-                    await ws.send_json({"type": "error", "for": msg.get("type"),
-                                        "client_id": msg.get("client_id"), "text": str(e)})
+                    error = {"type": "error", "for": msg.get("type"),
+                             "client_id": msg.get("client_id"), "text": str(e)}
+                    if isinstance(msg.get("id"), str):
+                        error["id"] = msg["id"]
+                    await ws.send_json(error)
         except WebSocketDisconnect:
             pass
         except ValueError:

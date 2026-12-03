@@ -36,17 +36,22 @@ data class Attachment(
     val isImage: Boolean get() = mimeType.startsWith("image/")
 }
 
-enum class TaskStatus { NeedsInput, ReadyForReview, Working, WaitingOnSomeone, Done }
+/** [Todo] is one of Riley's own to-dos; the rest describe an agent's work. */
+enum class TaskStatus { Todo, NeedsInput, ReadyForReview, Working, WaitingOnSomeone, Done }
 
 data class JarvisTask(
-    val id: Long,
+    val id: String,
     val title: String,
     val status: TaskStatus,
     /** One-line latest note, shown after the status label. */
     val note: String? = null,
-    /** Short relative age, e.g. "now", "2m", "1h". */
-    val age: String,
+    /** Short relative age, e.g. "now", "2m", "1h"; used when [updatedAt] is unknown. */
+    val age: String = "",
     val isToday: Boolean = true,
+    /** Riley's own to-do, which he can delete; an agent's task can only be ticked. */
+    val mine: Boolean = false,
+    /** When it last changed, for the age shown on the row. */
+    val updatedAt: java.time.Instant? = null,
 )
 
 data class Template(val id: Long, val title: String, val subtitle: String)
@@ -139,7 +144,7 @@ enum class ScheduleKind(val label: String) {
  * Times are local wall-clock times; the hub will send them in Riley's time zone.
  */
 data class ScheduledItem(
-    val id: Long,
+    val id: String,
     val title: String,
     val kind: ScheduleKind,
     val date: java.time.LocalDate,

@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.riley.jarvis.app.AppGraph
 import dev.riley.jarvis.ui.shell.JarvisApp
@@ -29,7 +31,7 @@ class ScreensTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Before fun showApp() {
-        rule.setContent { JarvisTheme { JarvisApp(AppGraph(rule.activity, sampleChat = true)) } }
+        rule.setContent { JarvisTheme { JarvisApp(AppGraph(rule.activity, sampleData = true)) } }
     }
 
     @Test fun chat_sendsAMessageAndGetsAReply() {
@@ -49,6 +51,20 @@ class ScreensTest {
         rule.onNodeWithTag("task:Water the plants").assertIsDisplayed()
         rule.onNodeWithTag("filterAll").performClick()
         rule.onNodeWithTag("task:Water the plants").assertIsDisplayed()
+    }
+
+    @Test fun tasks_ringTicksAndSwipeDeletesWithUndo() {
+        val cable = "task:Pick up a USB-C cable"
+        rule.onNodeWithTag("tabTasks").performClick()
+        rule.onNodeWithTag("ring:Pick up a USB-C cable").performClick()
+        rule.onNodeWithTag(cable).assertDoesNotExist() // Today hides done work
+        rule.onNodeWithTag("filterAll").performClick()
+        rule.onNodeWithTag("ring:Pick up a USB-C cable").performClick() // and back
+        rule.onNodeWithTag(cable).performTouchInput { swipeLeft() }
+        rule.onNodeWithTag("undoBar").assertIsDisplayed()
+        rule.onNodeWithTag(cable).assertDoesNotExist()
+        rule.onNodeWithTag("undoDelete").performClick()
+        rule.onNodeWithTag(cable).assertIsDisplayed()
     }
 
     @Test fun make_showsTemplatesAndArtifacts() {

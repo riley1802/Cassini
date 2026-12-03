@@ -113,7 +113,59 @@ MIGRATIONS = [
         last_used_at timestamptz NOT NULL DEFAULT now()
     );
     """,
+    # 4: Tasks and Schedule on real data (Riley's picks, Dec 3 2026).
+    # Tasks: agents' work and Riley's own to-dos, one table; `owner` says
+    # whose it is. A deleted task is only marked, so its events stay.
+    # Schedule: what Riley or an agent added. Times are Riley's local wall
+    # clock (the hub's time zone), as the app shows them. The desktop's
+    # timed jobs are not stored here; hub/schedule.py reads them from systemd.
+    """
+    CREATE TABLE tasks (
+        id         uuid PRIMARY KEY,
+        channel_id text NOT NULL REFERENCES channels (id),
+        owner      text NOT NULL REFERENCES agents (id),
+        created_by text NOT NULL REFERENCES agents (id),
+        client_id  text UNIQUE,
+        title      text NOT NULL,
+        note       text,
+        status     text NOT NULL DEFAULT 'todo' CHECK (status IN
+                   ('todo', 'needs_input', 'ready_for_review', 'working', 'waiting', 'done')),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        done_at    timestamptz,
+        deleted_at timestamptz
+    );
+    CREATE INDEX tasks_live ON tasks (updated_at DESC) WHERE deleted_at IS NULL;
+
+    -- What happened to each task, by whom: added, status, note, deleted.
+    CREATE TABLE task_events (
+        id      bigserial PRIMARY KEY,
+        task_id uuid NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+        at      timestamptz NOT NULL DEFAULT now(),
+        actor   text NOT NULL REFERENCES agents (id),
+        kind    text NOT NULL CHECK (kind IN ('added', 'status', 'note', 'deleted')),
+        detail  jsonb
+    );
+    CREATE INDEX task_events_task ON task_events (task_id, at);
+
+    CREATE TABLE schedule_items (
+        id         uuid PRIMARY KEY,
+        channel_id text NOT NULL REFERENCES channels (id),
+        created_by text NOT NULL REFERENCES agents (id),
+        client_id  text UNIQUE,
+        kind       text NOT NULL CHECK (kind IN ('session', 'due', 'reminder')),
+        title      text NOT NULL,
+        detail     text,
+        on_date    date NOT NULL,
+        at_time    time,
+        created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX schedule_items_date ON schedule_items (on_date, at_time);
+    """,
 ]
+
+TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
+SCHEDULE_KINDS = ("session", "due", "reminder")
 
 
 async def connect(dsn):
@@ -217,3 +269,141 @@ class Store:
             if before is not None and r["id"] == before:
                 break
         return out
+
+    # ------------------------------------------------------------ tasks
+
+    _TASK_COLS = ("id, owner, created_by, client_id, title, note, status,"
+                  " created_at, updated_at, done_at")
+
+    async def tasks(self, done_within_days=14):
+        """Every task not deleted: all open ones, and those done in the last
+        `done_within_days` days. Newest change first."""
+        return await self.pool.fetch(
+            f"SELECT {self._TASK_COLS} FROM tasks WHERE deleted_at IS NULL"
+            " AND (status <> 'done' OR done_at > now() - make_interval(days => $1))"
+            " ORDER BY updated_at DESC, id",
+            done_within_days,
+        )
+
+    async def get_task(self, task_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._TASK_COLS} FROM tasks WHERE id = $1 AND deleted_at IS NULL",
+            _uuid(task_id),
+        )
+
+    async def find_client_task(self, client_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._TASK_COLS} FROM tasks WHERE client_id = $1", client_id)
+
+    async def add_task(self, title, *, owner="riley", created_by="riley", note=None,
+                       status="todo", client_id=None, channel="everything"):
+        if status not in TASK_STATUSES:
+            raise ValueError(f"unknown status {status!r}")
+        tid = uuid.uuid4()
+        async with self.pool.acquire() as con, con.transaction():
+            row = await con.fetchrow(
+                "INSERT INTO tasks (id, channel_id, owner, created_by, client_id, title, note,"
+                " status, done_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,"
+                " CASE WHEN $8 = 'done' THEN now() END)"
+                f" RETURNING {self._TASK_COLS}",
+                tid, channel, owner, created_by, client_id, title, note, status,
+            )
+            await con.execute(
+                "INSERT INTO task_events (task_id, actor, kind, detail) VALUES ($1, $2, 'added', $3)",
+                tid, created_by, {"status": status},
+            )
+        return row
+
+    async def set_task_status(self, task_id, status, actor="riley", note=None):
+        """The task with its new status, or None if there's no such task.
+        `note` replaces the note when given."""
+        if status not in TASK_STATUSES:
+            raise ValueError(f"unknown status {status!r}")
+        async with self.pool.acquire() as con, con.transaction():
+            old = await con.fetchrow(
+                "SELECT status FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+                _uuid(task_id),
+            )
+            if old is None:
+                return None
+            row = await con.fetchrow(
+                "UPDATE tasks SET status = $2, note = coalesce($3, note), updated_at = now(),"
+                " done_at = CASE WHEN $2 = 'done' THEN coalesce(done_at, now()) END"
+                f" WHERE id = $1 RETURNING {self._TASK_COLS}",
+                _uuid(task_id), status, note,
+            )
+            if old["status"] != status:
+                await con.execute(
+                    "INSERT INTO task_events (task_id, actor, kind, detail)"
+                    " VALUES ($1, $2, 'status', $3)",
+                    row["id"], actor, {"from": old["status"], "to": status},
+                )
+        return row
+
+    async def status_before_done(self, task_id):
+        """What a done task was before it was ticked, to put it back on
+        un-tick: the last status change into done says. 'todo' if none."""
+        prev = await self.pool.fetchval(
+            "SELECT detail->>'from' FROM task_events WHERE task_id = $1 AND kind = 'status'"
+            " AND detail->>'to' = 'done' ORDER BY at DESC, id DESC LIMIT 1",
+            _uuid(task_id),
+        )
+        return prev if prev in TASK_STATUSES and prev != "done" else "todo"
+
+    async def delete_task(self, task_id, actor="riley"):
+        """Marks the task deleted. Returns the task as it was, or None."""
+        async with self.pool.acquire() as con, con.transaction():
+            row = await con.fetchrow(
+                "UPDATE tasks SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL"
+                f" RETURNING {self._TASK_COLS}",
+                _uuid(task_id),
+            )
+            if row is not None:
+                await con.execute(
+                    "INSERT INTO task_events (task_id, actor, kind) VALUES ($1, $2, 'deleted')",
+                    row["id"], actor,
+                )
+        return row
+
+    # ------------------------------------------------------------ schedule
+
+    _ITEM_COLS = "id, created_by, client_id, kind, title, detail, on_date, at_time, created_at"
+
+    async def schedule_items(self, start, end):
+        """Items on `start` up to and including `end` (dates), in time order;
+        an item with no time comes first on its day."""
+        return await self.pool.fetch(
+            f"SELECT {self._ITEM_COLS} FROM schedule_items"
+            " WHERE on_date BETWEEN $1 AND $2 ORDER BY on_date, at_time NULLS FIRST, id",
+            start, end,
+        )
+
+    async def find_client_item(self, client_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._ITEM_COLS} FROM schedule_items WHERE client_id = $1", client_id)
+
+    async def add_schedule_item(self, kind, title, on_date, at_time=None, *, detail=None,
+                                created_by="riley", client_id=None, channel="everything"):
+        if kind not in SCHEDULE_KINDS:
+            raise ValueError(f"unknown kind {kind!r}")
+        return await self.pool.fetchrow(
+            "INSERT INTO schedule_items (id, channel_id, created_by, client_id, kind, title,"
+            " detail, on_date, at_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+            f" RETURNING {self._ITEM_COLS}",
+            uuid.uuid4(), channel, created_by, client_id, kind, title, detail, on_date, at_time,
+        )
+
+    async def delete_schedule_item(self, item_id):
+        """True if an item was deleted."""
+        status = await self.pool.execute(
+            "DELETE FROM schedule_items WHERE id = $1", _uuid(item_id))
+        return status.endswith(" 1")
+
+
+def _uuid(value):
+    """A UUID from the app's string; ValueError for anything else."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str):
+        raise ValueError("not an id")
+    return uuid.UUID(value)

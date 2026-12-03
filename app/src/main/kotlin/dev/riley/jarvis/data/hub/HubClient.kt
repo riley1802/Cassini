@@ -38,8 +38,9 @@ sealed interface HubAuth {
  * 15 seconds), and keeps the sign-in's resume token in memory only, as PROTOCOL.md asks: on a
  * reconnect it resumes before anything else, and closing the app ends the sign-in.
  *
- * Chat sends wait in an outbox until the hub acks them, and are sent again with the same
- * client id after a reconnect; the hub answers a repeat with the same ack and does nothing twice.
+ * Chat sends and new to-dos wait in an outbox until the hub acks them, and are sent again with
+ * the same client id after a reconnect; the hub answers a repeat with the same ack and does
+ * nothing twice.
  */
 class HubClient(
     private val scope: CoroutineScope,
@@ -64,7 +65,7 @@ class HubClient(
     private var retry: Job? = null
     private var resumeToken: String? = null
     private var lastInfo: AuthInfo? = null
-    private val outbox = LinkedHashMap<String, HubOut.ChatSend>()
+    private val outbox = LinkedHashMap<String, HubOut.Acked>()
 
     fun start() = synchronized(lock) {
         if (started) return
@@ -91,11 +92,13 @@ class HubClient(
     /** Sends a frame if the socket is up; false when it isn't (nothing is queued). */
     fun send(out: HubOut): Boolean = synchronized(lock) { socket?.send(out.encode()) ?: false }
 
-    /** Queues a chat message until the hub acks it, sending it now if signed in and online. */
-    fun sendChat(out: HubOut.ChatSend) = synchronized(lock) {
+    /** Queues a message until the hub acks it, sending it now if signed in and online. */
+    fun sendQueued(out: HubOut.Acked) = synchronized(lock) {
         outbox[out.clientId] = out
         if (_auth.value is HubAuth.SignedIn) socket?.send(out.encode())
     }
+
+    fun sendChat(out: HubOut.ChatSend) = sendQueued(out)
 
     /** Ends the sign-in on the hub too; the app shows the sign-in screen again. */
     fun signOut() = synchronized(lock) {
@@ -167,6 +170,11 @@ class HubClient(
             }
             is HubIn.PasskeyAdded -> lastInfo = lastInfo?.copy(passkeyCount = (lastInfo?.passkeyCount ?: 0) + 1)
             is HubIn.ChatAck -> outbox.remove(frame.clientId)
+            is HubIn.TaskAck -> outbox.remove(frame.clientId)
+            is HubIn.ScheduleAck -> outbox.remove(frame.clientId)
+            // A queued message the hub refused (an empty title, say) would be refused again on
+            // every reconnect, so it leaves the outbox; whoever sent it shows the hub's words.
+            is HubIn.Error -> if (frame.reason != "sign_in_first") frame.clientId?.let { outbox.remove(it) }
             is HubIn.FlintState -> if (_link.value is HubLink.Online) _link.value = HubLink.Online(frame.state)
             else -> Unit
         }
@@ -188,7 +196,7 @@ class HubClient(
     /** What sign-in the hub last described, for the sign-in screen. */
     val authInfo: AuthInfo? get() = synchronized(lock) { lastInfo }
 
-    /** Chat sends still waiting for the hub's ack, for tests and the composer. */
+    /** Messages still waiting for the hub's ack, for tests and the composer. */
     val unacked: Int get() = synchronized(lock) { outbox.size }
 
     companion object {

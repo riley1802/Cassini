@@ -63,4 +63,58 @@ class HubProtocolTest {
         val o = JSONObject(HubOut.PasskeyFinish("""{"id":"k","response":{}}""").encode())
         assertEquals("k", o.getJSONObject("credential").getString("id"))
     }
+
+    @Test
+    fun readsTasksAsTheHubSendsThem() {
+        val f = HubIn.parse(
+            """{"type":"tasks","items":[{"id":"8b1f","title":"Buy milk","note":null,"status":"todo",
+               "owner":"riley","by":"riley","created_at":"2026-12-03T20:30:00.5+00:00",
+               "updated_at":"2026-12-03T20:30:00.5+00:00","done_at":null}, 7]}""",
+        ) as HubIn.Tasks
+        val t = f.items.single()
+        assertEquals(HubTask("8b1f", "Buy milk", null, "todo", "riley", "2026-12-03T20:30:00.5+00:00"), t)
+
+        val ack = HubIn.parse(
+            """{"type":"task.ack","client_id":"c1","task":{"id":"8b1f","title":"x","status":"todo","owner":"riley"},"duplicate":true}""",
+        ) as HubIn.TaskAck
+        assertTrue(ack.duplicate)
+        assertEquals("c1", ack.clientId)
+        assertEquals(HubIn.TaskDeleted("8b1f"), HubIn.parse("""{"type":"task.deleted","id":"8b1f"}"""))
+        // A task event with no task in it is not acted on.
+        assertTrue(HubIn.parse("""{"type":"task.changed"}""") is HubIn.Unknown)
+    }
+
+    @Test
+    fun readsScheduleAsTheHubSendsIt() {
+        val f = HubIn.parse(
+            """{"type":"schedule","from":"2026-12-03","to":"2026-12-09","automatic":"ok","items":[
+               {"id":"run:nix-gc:2026-12-07T00:00","kind":"automatic","title":"Nix cleanup","date":"2026-12-07",
+                "time":"00:00","detail":null,"unit":"nix-gc","by":"desktop"},
+               {"id":"u1","kind":"due","title":"Paper","detail":"HIST 1302","date":"2026-12-04","time":null,"by":"riley"}]}""",
+        ) as HubIn.Schedule
+        assertEquals("ok", f.automatic)
+        assertEquals(HubScheduleItem("u1", "due", "Paper", "HIST 1302", "2026-12-04", null), f.items[1])
+        assertEquals("00:00", f.items[0].time)
+    }
+
+    @Test
+    fun errorsCarryTheIdTheyWereAbout() {
+        val e = HubIn.parse("""{"type":"error","for":"task.delete","client_id":null,"id":"t1","text":"That task is gone."}""") as HubIn.Error
+        assertEquals("t1", e.id)
+        assertNull(e.clientId)
+    }
+
+    @Test
+    fun writesTaskAndScheduleMessages() {
+        assertEquals("""{"type":"tasks.list"}""", HubOut.TasksList.encode())
+        val add = JSONObject(HubOut.TaskAdd("c1", "Buy milk").encode())
+        assertEquals("task.add", add.getString("type"))
+        assertEquals("c1", add.getString("client_id"))
+        assertEquals("Buy milk", add.getString("title"))
+        val done = JSONObject(HubOut.TaskDone("t1", false).encode())
+        assertFalse(done.getBoolean("done"))
+        assertEquals("t1", JSONObject(HubOut.TaskDelete("t1").encode()).getString("id"))
+        assertFalse(JSONObject(HubOut.ScheduleList().encode()).has("days"))
+        assertEquals(14, JSONObject(HubOut.ScheduleList(14).encode()).getInt("days"))
+    }
 }
