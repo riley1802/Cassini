@@ -1,6 +1,7 @@
 package dev.riley.jarvis.data.hub
 
 import dev.riley.jarvis.data.ChatMode
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -20,6 +21,26 @@ data class AuthInfo(
     val pinLockedUntil: String?,
     val passkeyOn: Boolean,
     val passkeyCount: Int,
+)
+
+/** A task as the hub sends it (PROTOCOL.md, "Tasks"). Times are ISO 8601 with an offset. */
+data class HubTask(
+    val id: String,
+    val title: String,
+    val note: String?,
+    val status: String,
+    val owner: String,
+    val updatedAt: String?,
+)
+
+/** A Schedule item as the hub sends it. [date] is YYYY-MM-DD and [time] HH:MM, Riley's local time. */
+data class HubScheduleItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val detail: String?,
+    val date: String,
+    val time: String?,
 )
 
 sealed interface HubIn {
@@ -56,7 +77,22 @@ sealed interface HubIn {
     ) : HubIn
     data class ChatError(val text: String, val clientId: String?, val messageId: String?) : HubIn
     data class FlintState(val state: String) : HubIn
-    data class Error(val forType: String?, val clientId: String?, val reason: String?, val text: String?) : HubIn
+    data class Error(
+        val forType: String?,
+        val clientId: String?,
+        val reason: String?,
+        val text: String?,
+        val id: String? = null,
+    ) : HubIn
+    data class Tasks(val items: List<HubTask>) : HubIn
+    data class TaskAck(val clientId: String, val task: HubTask, val duplicate: Boolean) : HubIn
+    data class TaskChanged(val task: HubTask) : HubIn
+    data class TaskDeleted(val id: String) : HubIn
+    /** [automatic] is "ok", "unavailable" (a timer couldn't be read) or "off". */
+    data class Schedule(val items: List<HubScheduleItem>, val automatic: String) : HubIn
+    data class ScheduleAck(val clientId: String, val item: HubScheduleItem, val duplicate: Boolean) : HubIn
+    data class ScheduleChanged(val item: HubScheduleItem) : HubIn
+    data class ScheduleDeleted(val id: String) : HubIn
     data class Pong(val t: Long?) : HubIn
     data class Unknown(val type: String) : HubIn
 
@@ -115,11 +151,48 @@ sealed interface HubIn {
                 )
                 "chat.error" -> ChatError(o.optString("text"), o.str("client_id"), o.str("message_id"))
                 "flint.state" -> FlintState(o.optString("state"))
-                "error" -> Error(o.str("for"), o.str("client_id"), o.str("reason"), o.str("text"))
+                "error" -> Error(o.str("for"), o.str("client_id"), o.str("reason"), o.str("text"), o.str("id"))
+                "tasks" -> Tasks(o.optJSONArray("items").objects().mapNotNull(::task))
+                "task.ack" -> task(o.optJSONObject("task"))
+                    ?.let { TaskAck(o.optString("client_id"), it, o.optBoolean("duplicate")) } ?: Unknown(type)
+                "task.changed" -> task(o.optJSONObject("task"))?.let(::TaskChanged) ?: Unknown(type)
+                "task.deleted" -> TaskDeleted(o.optString("id"))
+                "schedule" -> Schedule(o.optJSONArray("items").objects().mapNotNull(::item), o.optString("automatic", "off"))
+                "schedule.ack" -> item(o.optJSONObject("item"))
+                    ?.let { ScheduleAck(o.optString("client_id"), it, o.optBoolean("duplicate")) } ?: Unknown(type)
+                "schedule.changed" -> item(o.optJSONObject("item"))?.let(::ScheduleChanged) ?: Unknown(type)
+                "schedule.deleted" -> ScheduleDeleted(o.optString("id"))
                 "pong" -> Pong(if (o.has("t") && !o.isNull("t")) o.optLong("t") else null)
                 else -> Unknown(type)
             }
         }
+
+        private fun task(o: JSONObject?): HubTask? {
+            if (o == null || o.str("id") == null) return null
+            return HubTask(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                note = o.str("note"),
+                status = o.optString("status"),
+                owner = o.optString("owner"),
+                updatedAt = o.str("updated_at"),
+            )
+        }
+
+        private fun item(o: JSONObject?): HubScheduleItem? {
+            if (o == null || o.str("id") == null || o.str("date") == null) return null
+            return HubScheduleItem(
+                id = o.optString("id"),
+                kind = o.optString("kind"),
+                title = o.optString("title"),
+                detail = o.str("detail"),
+                date = o.optString("date"),
+                time = o.str("time"),
+            )
+        }
+
+        private fun JSONArray?.objects(): List<JSONObject> =
+            if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
         /** A string field, or null when it is missing or JSON null (optString would give "null"). */
         private fun JSONObject.str(key: String): String? =
@@ -130,6 +203,9 @@ sealed interface HubIn {
 sealed interface HubOut {
     val type: String
     fun fields(o: JSONObject) {}
+
+    /** A message the hub acks by its client id; it waits in [HubClient]'s outbox until then. */
+    sealed interface Acked : HubOut { val clientId: String }
 
     data class PinFirst(val pin: String) : HubOut {
         override val type = "auth.pin.first"
@@ -158,7 +234,7 @@ sealed interface HubOut {
             if (name != null) o.put("name", name)
         }
     }
-    data class ChatSend(val clientId: String, val text: String, val chatId: String?, val mode: ChatMode?) : HubOut {
+    data class ChatSend(override val clientId: String, val text: String, val chatId: String?, val mode: ChatMode?) : Acked {
         override val type = "chat.send"
         override fun fields(o: JSONObject) {
             o.put("client_id", clientId)
@@ -166,6 +242,30 @@ sealed interface HubOut {
             if (chatId != null) o.put("chat_id", chatId)
             if (mode != null) o.put("mode", mode.wire)
         }
+    }
+    data object TasksList : HubOut { override val type = "tasks.list" }
+    data class TaskAdd(override val clientId: String, val title: String) : Acked {
+        override val type = "task.add"
+        override fun fields(o: JSONObject) {
+            o.put("client_id", clientId)
+            o.put("title", title)
+        }
+    }
+    data class TaskDone(val id: String, val done: Boolean) : HubOut {
+        override val type = "task.done"
+        override fun fields(o: JSONObject) {
+            o.put("id", id)
+            o.put("done", done)
+        }
+    }
+    data class TaskDelete(val id: String) : HubOut {
+        override val type = "task.delete"
+        override fun fields(o: JSONObject) { o.put("id", id) }
+    }
+    /** The hub answers with today and the next six days unless [days] says otherwise. */
+    data class ScheduleList(val days: Int? = null) : HubOut {
+        override val type = "schedule.list"
+        override fun fields(o: JSONObject) { if (days != null) o.put("days", days) }
     }
     data class Ping(val t: Long) : HubOut {
         override val type = "ping"

@@ -23,33 +23,33 @@ class ScheduleTest {
     private val now = today.atTime(14, 25)
 
     private fun timed(id: Long, date: LocalDate, h: Int, m: Int = 0) =
-        ScheduledItem(id, "timed $id", ScheduleKind.AutomaticRun, date, LocalTime.of(h, m))
-    private fun allDay(id: Long, date: LocalDate) = ScheduledItem(id, "due $id", ScheduleKind.DueDate, date)
+        ScheduledItem("$id", "timed $id", ScheduleKind.AutomaticRun, date, LocalTime.of(h, m))
+    private fun allDay(id: Long, date: LocalDate) = ScheduledItem("$id", "due $id", ScheduleKind.DueDate, date)
 
     @Test fun `next up is the earliest timed item still ahead`() {
         val ui = buildSchedule(listOf(timed(1, today, 22), timed(2, today, 17), timed(3, today, 9)), now)
-        assertEquals(2L, ui.nextUp?.id)
+        assertEquals("2", ui.nextUp?.id)
     }
 
     @Test fun `next up is not repeated in the list`() {
         val ui = buildSchedule(listOf(timed(1, today, 17), timed(2, today, 22)), now)
-        assertEquals(listOf(2L), ui.days.flatMap { it.items }.map { it.id })
+        assertEquals(listOf("2"), ui.days.flatMap { it.items }.map { it.id })
     }
 
     @Test fun `past timed items and past days drop out, today's all-day items stay`() {
         val items = listOf(timed(1, today, 9), allDay(2, today.minusDays(1)), allDay(3, today), timed(4, today, 18))
         val ui = buildSchedule(items, now)
-        assertEquals(4L, ui.nextUp?.id)
-        assertEquals(listOf(3L), ui.days.flatMap { it.items }.map { it.id })
+        assertEquals("4", ui.nextUp?.id)
+        assertEquals(listOf("3"), ui.days.flatMap { it.items }.map { it.id })
     }
 
     @Test fun `days are in order, all-day items first, then by time`() {
         val tomorrow = today.plusDays(1)
         val items = listOf(timed(1, today, 15), timed(2, tomorrow, 10), allDay(3, tomorrow), timed(4, tomorrow, 8), allDay(5, today.plusDays(3)))
         val ui = buildSchedule(items, now)
-        assertEquals(1L, ui.nextUp?.id)
+        assertEquals("1", ui.nextUp?.id)
         assertEquals(listOf(tomorrow, today.plusDays(3)), ui.days.map { it.date })
-        assertEquals(listOf(3L, 4L, 2L), ui.days.first().items.map { it.id })
+        assertEquals(listOf("3", "4", "2"), ui.days.first().items.map { it.id })
     }
 
     @Test fun `only all-day items means no next up card`() {

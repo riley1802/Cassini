@@ -26,6 +26,7 @@ import dev.riley.jarvis.ui.theme.JarvisTheme
 
 /** Human label for a task status, shown in its colour under the title. */
 fun TaskStatus.label(): String = when (this) {
+    TaskStatus.Todo -> "To do"
     TaskStatus.NeedsInput -> "Needs input"
     TaskStatus.ReadyForReview -> "Ready for review"
     TaskStatus.Working -> "Working"
@@ -34,13 +35,14 @@ fun TaskStatus.label(): String = when (this) {
 }
 
 /**
- * The small ring left of each task. Needs input is a half-filled disc, ready is a ring with a
+ * The small ring left of each task. A to-do is a plain empty ring, needs input is a half-filled disc, ready is a ring with a
  * dot, working is a ring of dashes that turns, waiting is a dotted ring, done is a filled check.
  */
 @Composable
 fun StatusRing(status: TaskStatus, modifier: Modifier = Modifier, size: Dp = 18.dp) {
     val c = JarvisTheme.colors
     val color = when (status) {
+        TaskStatus.Todo -> c.textTertiary
         TaskStatus.NeedsInput -> c.statusNeedsInput
         TaskStatus.ReadyForReview -> c.statusReady
         TaskStatus.Working -> c.statusWorking
@@ -57,6 +59,7 @@ fun StatusRing(status: TaskStatus, modifier: Modifier = Modifier, size: Dp = 18.
         val arcSize = Size(this.size.width - w, this.size.height - w)
         val topLeft = Offset(inset, inset)
         when (status) {
+            TaskStatus.Todo -> drawArc(color, 0f, 360f, false, topLeft, arcSize, style = Stroke(w))
             TaskStatus.NeedsInput -> {
                 drawArc(color, 0f, 360f, false, topLeft, arcSize, style = Stroke(w))
                 drawArc(color, 90f, 180f, true, topLeft, arcSize)
