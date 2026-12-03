@@ -65,6 +65,13 @@ class SignInViewModel(private val hub: HubClient) : ViewModel() {
     val ui: StateFlow<SignInUi> = combine(hub.link, hub.auth, local) { link, auth, l -> build(link, auth, l) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SignInUi())
 
+    /**
+     * The state as it is right now. [ui] is built by a coroutine and can trail a step behind,
+     * for instance while the hub's thread is updating it, so key taps read this instead:
+     * otherwise a fast second PIN could land on the "create" step and the mismatch is missed.
+     */
+    private fun current(): SignInUi = build(hub.link.value, hub.auth.value, local.value)
+
     init {
         hub.start()
         // A failed try clears the dots and says why.
@@ -105,7 +112,7 @@ class SignInViewModel(private val hub: HubClient) : ViewModel() {
     }
 
     fun onDigit(d: Char) {
-        val s = ui.value
+        val s = current()
         if (s.busy || digits.length >= 4 || !d.isDigit()) return
         if (s.stage != SignInStage.CreatePin && s.stage != SignInStage.ConfirmPin && s.stage != SignInStage.EnterPin) return
         digits += d
@@ -114,7 +121,7 @@ class SignInViewModel(private val hub: HubClient) : ViewModel() {
     }
 
     fun onBackspace() {
-        if (ui.value.busy || digits.isEmpty()) return
+        if (current().busy || digits.isEmpty()) return
         digits = digits.dropLast(1)
         local.update { it.copy(typed = digits.length) }
     }
@@ -158,14 +165,14 @@ class SignInViewModel(private val hub: HubClient) : ViewModel() {
 
     /** Shows the passkey prompt once, when the PIN screen first appears and a passkey is ready. */
     fun autoPrompt(passkeys: Passkeys) {
-        val s = ui.value
+        val s = current()
         if (s.stage != SignInStage.EnterPin || !s.passkeyReady || local.value.autoPrompted) return
         local.update { it.copy(autoPrompted = true) }
         usePasskey(passkeys)
     }
 
     fun usePasskey(passkeys: Passkeys) {
-        if (ui.value.busy) return
+        if (current().busy) return
         local.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
             val options = request(HubOut.PasskeyStart) { it is HubIn.PasskeyOptions }
@@ -179,7 +186,7 @@ class SignInViewModel(private val hub: HubClient) : ViewModel() {
     }
 
     fun addPasskey(passkeys: Passkeys, name: String) {
-        if (ui.value.busy) return
+        if (current().busy) return
         local.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
             val options = request(HubOut.PasskeyAddStart) { it is HubIn.PasskeyAddOptions }

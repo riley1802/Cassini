@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -28,7 +29,7 @@ class SignInViewModelTest {
     }
 
     @After fun tearDown() {
-        hub.close()
+        if (::hub.isInitialized) hub.close()
         scope.cancel()
     }
 
@@ -58,6 +59,33 @@ class SignInViewModelTest {
         type("2222")
         val ui = stage(SignInStage.CreatePin)
         assertEquals("Those didn't match. Start again.", ui.message)
+    }
+
+    /**
+     * Typing the second PIN straight after the first used to land on the "create" step now and
+     * then (3 runs in 150 here), because key taps read a state that can trail a step behind.
+     */
+    @Test
+    fun aFastMismatchIsNeverMissed() {
+        var missed = 0
+        repeat(300) {
+            val runScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val fake = FakeHub(pinSet = false)
+            val model = SignInViewModel(HubClient(runScope, fake.start(), backoffMs = listOf(50)))
+            try {
+                runBlocking { withTimeout(5_000) { model.ui.first { it.stage == SignInStage.CreatePin } } }
+                "1111".forEach(model::onDigit)
+                "2222".forEach(model::onDigit)
+                val seen = runBlocking {
+                    withTimeoutOrNull(2_000) { model.ui.first { it.stage == SignInStage.CreatePin && it.message != null } }
+                }
+                if (seen == null) missed++
+            } finally {
+                fake.close()
+                runScope.cancel()
+            }
+        }
+        assertEquals(0, missed)
     }
 
     @Test
