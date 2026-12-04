@@ -72,6 +72,8 @@ import dev.riley.jarvis.ui.components.ButtonStyle
 import dev.riley.jarvis.ui.components.StatusRing
 import dev.riley.jarvis.ui.components.label
 import dev.riley.jarvis.ui.components.pressable
+import dev.riley.jarvis.ui.components.SwipeToDelete
+import dev.riley.jarvis.ui.components.UndoBar
 import dev.riley.jarvis.ui.icons.JarvisIcons
 import dev.riley.jarvis.ui.theme.JarvisShapes
 import dev.riley.jarvis.ui.theme.JarvisTheme
@@ -158,92 +160,6 @@ fun TasksScreen(
             UndoBar(held?.title.orEmpty(), onUndo)
         }
         AddTaskBar(draft, onDraftChange, onAdd)
-    }
-}
-
-/**
- * Swipe a row left to delete it. Past 40% of the row's width (or a quick flick) it slides off
- * and [onDelete] runs; short of that it springs back. Rows that can't be deleted don't move.
- */
-@Composable
-private fun SwipeToDelete(
-    enabled: Boolean,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    if (!enabled) {
-        Box(modifier) { content() }
-        return
-    }
-    val c = JarvisTheme.colors
-    val scope = rememberCoroutineScope()
-    val offset = remember { Animatable(0f) }
-    var width by remember { mutableIntStateOf(0) }
-    Box(modifier.onSizeChanged { width = it.width }.clipToBounds()) {
-        Row(
-            Modifier.matchParentSize().background(c.danger).padding(end = 20.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(JarvisIcons.Trash, null, tint = c.background, modifier = Modifier.size(20.dp))
-        }
-        Box(
-            Modifier
-                .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(c.background)
-                .draggable(
-                    rememberDraggableState { delta ->
-                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-width.toFloat(), 0f)) }
-                    },
-                    Orientation.Horizontal,
-                    onDragStopped = { velocity ->
-                        if (width > 0 && (offset.value < -width * 0.4f || velocity < -2_000f)) {
-                            offset.animateTo(-width.toFloat(), tween(150))
-                            onDelete()
-                        } else {
-                            offset.animateTo(0f, spring())
-                        }
-                    },
-                )
-                .semantics {
-                    customActions = listOf(CustomAccessibilityAction("Delete") { onDelete(); true })
-                },
-        ) { content() }
-    }
-}
-
-@Composable
-private fun UndoBar(title: String, onUndo: () -> Unit) {
-    val c = JarvisTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .clip(JarvisShapes.field)
-            .background(c.surfaceRaised)
-            .padding(start = 16.dp, end = 4.dp)
-            .heightIn(min = 44.dp)
-            .testTag("undoBar"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "Deleted \u201C$title\u201D",
-            style = JarvisTheme.type.body,
-            color = c.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            "Undo",
-            style = JarvisTheme.type.bodyStrong,
-            color = c.accent,
-            modifier = Modifier
-                .pressable(onClick = onUndo)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .testTag("undoDelete"),
-        )
     }
 }
 

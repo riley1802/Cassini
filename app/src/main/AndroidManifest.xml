@@ -3,6 +3,13 @@
 
     <!-- The hub, over the tailnet. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Schedule alerts: the phone notifies at an item's time, set as exact alarms so they come
+         on the minute. USE_EXACT_ALARM is granted at install (Android 13 and up); Android 12
+         grants SCHEDULE_EXACT_ALARM the same way. Boot lets the alarms be set again after a restart. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".app.JarvisApplication"
@@ -20,6 +27,24 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Fires a Schedule alert. Only Cassini's own alarms reach it. -->
+        <receiver
+            android:name=".alerts.AlertReceiver"
+            android:exported="false" />
+
+        <!-- Sets the alerts again after a restart, an app update or a clock change. These are
+             broadcasts only the system can send. -->
+        <receiver
+            android:name=".alerts.RestoreAlertsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Lets the camera app write a photo straight into our private attachments folder. -->
         <provider

@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import dev.riley.jarvis.data.ScheduleKind
 import dev.riley.jarvis.data.ScheduleRepository
 import dev.riley.jarvis.data.ScheduledItem
+import dev.riley.jarvis.ui.tasks.UNDO_MS
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -122,9 +126,19 @@ class ScheduleViewModel(
     ticker: Flow<LocalDateTime> = minuteTicker(),
     initialNow: LocalDateTime = LocalDateTime.now(),
     private val clock: () -> LocalDateTime = LocalDateTime::now,
+    private val undoMs: Long = UNDO_MS,
 ) : ViewModel() {
-    val ui: StateFlow<ScheduleUi> = combine(repo.items, ticker) { items, now -> buildSchedule(items, now) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), buildSchedule(repo.items.value, initialNow))
+    /**
+     * An item swiped away and not deleted yet: hidden from the list, and deleted for good once
+     * Undo has passed (or another one is swiped, or the screen goes away). Same as Tasks.
+     */
+    private val _held = MutableStateFlow<ScheduledItem?>(null)
+    val held: StateFlow<ScheduledItem?> = _held.asStateFlow()
+    private var commit: Job? = null
+
+    val ui: StateFlow<ScheduleUi> = combine(repo.items, ticker, _held) { items, now, held ->
+        buildSchedule(if (held == null) items else items.filterNot { it.id == held.id }, now)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), buildSchedule(repo.items.value, initialNow))
 
     private val later = MutableStateFlow<String?>(null)
 
@@ -143,5 +157,34 @@ class ScheduleViewModel(
 
     fun dismissNotice() {
         later.value = null
+        repo.clearNotice()
     }
+
+    /** A swipe. The desktop's timer runs can't be deleted, so nothing happens for those. */
+    fun delete(item: ScheduledItem) {
+        if (!item.deletable) return
+        commitHeld()
+        _held.value = item
+        commit = viewModelScope.launch {
+            delay(undoMs)
+            commit = null
+            commitHeld()
+        }
+    }
+
+    fun undo() {
+        commit?.cancel()
+        commit = null
+        _held.value = null
+    }
+
+    private fun commitHeld() {
+        commit?.cancel()
+        commit = null
+        val item = _held.value ?: return
+        _held.value = null
+        repo.delete(item.id)
+    }
+
+    override fun onCleared() = commitHeld()
 }

@@ -155,4 +155,6 @@ data class ScheduledItem(
     val isAllDay: Boolean get() = time == null
     /** When a timed item starts. An all-day item has no start time. */
     val startsAt: java.time.LocalDateTime? get() = time?.let { date.atTime(it) }
+    /** Anything added by Riley or an agent can be swiped away; the desktop's timer runs can't. */
+    val deletable: Boolean get() = kind != ScheduleKind.AutomaticRun
 }

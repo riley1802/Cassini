@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,7 +56,7 @@ enum class Overlay { None, Sessions, Settings, AddToChat, AddSchedule }
  * Owns only navigation state; each screen's data comes from its ViewModel.
  */
 @Composable
-fun JarvisApp(graph: AppGraph, hubNote: String? = null) {
+fun JarvisApp(graph: AppGraph, hubNote: String? = null, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
     val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments) }
     val tasksVm = viewModel { TasksViewModel(graph.tasks) }
     val settingsVm = viewModel { SettingsViewModel(graph.settings) }
@@ -69,6 +70,16 @@ fun JarvisApp(graph: AppGraph, hubNote: String? = null) {
     val voice by chatVm.voiceState.collectAsStateWithLifecycle()
     val settings by settingsVm.settings.collectAsStateWithLifecycle()
     val tasksBadge by tasksVm.needsAttention.collectAsStateWithLifecycle()
+
+    // Opened from a Schedule alert: straight to that tab, with nothing covering it.
+    LaunchedEffect(openTab) {
+        if (openTab != null) {
+            tab = openTab
+            overlay = Overlay.None
+            drawerOpen = false
+            onTabOpened()
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(JarvisTheme.colors.background)) {
         DrawerLayout(
@@ -236,5 +247,14 @@ private fun TasksTab(vm: TasksViewModel) {
 private fun ScheduleTab(vm: ScheduleViewModel, onAdd: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
-    ScheduleScreen(ui, onAdd = onAdd, notice = notice, onDismissNotice = vm::dismissNotice)
+    val held by vm.held.collectAsStateWithLifecycle()
+    ScheduleScreen(
+        ui,
+        onAdd = onAdd,
+        notice = notice,
+        onDismissNotice = vm::dismissNotice,
+        onDelete = vm::delete,
+        held = held,
+        onUndo = vm::undo,
+    )
 }

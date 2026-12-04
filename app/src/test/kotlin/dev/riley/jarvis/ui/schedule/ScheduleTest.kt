@@ -5,6 +5,7 @@ import dev.riley.jarvis.data.FakeScheduleRepository
 import dev.riley.jarvis.data.ScheduleKind
 import dev.riley.jarvis.data.ScheduledItem
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -131,5 +132,31 @@ class ScheduleTest {
         // A due date drops any time the form had.
         assertTrue(vm.add("Essay", ScheduleKind.DueDate, today.plusDays(1), LocalTime.of(15, 0)))
         assertNull(repo.items.value.last().time)
+    }
+
+    @Test fun `a swipe hides the item, Undo brings it back, and it is deleted once Undo passes`() {
+        val repo = FakeScheduleRepository(today)
+        val vm = ScheduleViewModel(repo, flowOf(now), now, clock = { now }, undoMs = 5_000)
+        val collect = kotlinx.coroutines.CoroutineScope(main.dispatcher).launch { vm.ui.collect {} }
+        val brief = repo.items.value.first { it.id == "5" }
+
+        vm.delete(brief)
+        assertEquals(brief, vm.held.value)
+        assertTrue(vm.ui.value.days.flatMap { it.items }.none { it.id == "5" })
+        assertTrue(repo.items.value.any { it.id == "5" })
+
+        vm.undo()
+        assertNull(vm.held.value)
+        assertTrue(vm.ui.value.days.flatMap { it.items }.any { it.id == "5" })
+
+        vm.delete(brief)
+        main.dispatcher.scheduler.advanceTimeBy(5_001)
+        assertNull(vm.held.value)
+        assertTrue(repo.items.value.none { it.id == "5" })
+
+        // The desktop's timer runs can't be swiped away.
+        vm.delete(repo.items.value.first { it.kind == ScheduleKind.AutomaticRun })
+        assertNull(vm.held.value)
+        collect.cancel()
     }
 }
