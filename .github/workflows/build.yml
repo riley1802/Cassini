@@ -63,8 +63,8 @@ jobs:
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
 
-      - name: Unit tests and the unsigned release APK
-        run: gradle --no-daemon testDebugUnitTest assembleRelease
+      - name: Unit tests, the screen tests compiled, and the unsigned release APK
+        run: gradle --no-daemon testDebugUnitTest compileDebugAndroidTestKotlin assembleRelease
 
       - uses: actions/upload-artifact@v4
         with:
