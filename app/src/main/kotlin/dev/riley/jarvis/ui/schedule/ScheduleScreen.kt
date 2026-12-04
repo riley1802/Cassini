@@ -33,6 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.riley.jarvis.data.ScheduleKind
 import dev.riley.jarvis.data.ScheduledItem
+import dev.riley.jarvis.ui.components.ButtonStyle
+import dev.riley.jarvis.ui.components.JarvisIconButton
+import dev.riley.jarvis.ui.components.pressable
 import dev.riley.jarvis.ui.icons.JarvisIcons
 import dev.riley.jarvis.ui.theme.JarvisShapes
 import dev.riley.jarvis.ui.theme.JarvisTheme
@@ -41,10 +44,16 @@ import java.time.Duration
 
 /**
  * The Schedule tab (layout A, Riley's pick on Dec 1): a Next up card with a countdown,
- * then everything else grouped by day with the time on the left. Sample data until the hub exists.
+ * then everything else grouped by day with the time on the left. The plus button opens the add form.
  */
 @Composable
-fun ScheduleScreen(ui: ScheduleUi, modifier: Modifier = Modifier) {
+fun ScheduleScreen(
+    ui: ScheduleUi,
+    modifier: Modifier = Modifier,
+    onAdd: () -> Unit = {},
+    notice: String? = null,
+    onDismissNotice: () -> Unit = {},
+) {
     val c = JarvisTheme.colors
     val use24 = DateFormat.is24HourFormat(LocalContext.current)
     val today = ui.now.toLocalDate()
@@ -53,17 +62,42 @@ fun ScheduleScreen(ui: ScheduleUi, modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
     ) {
         item(key = "header") {
-            Column(Modifier.padding(bottom = 14.dp)) {
-                Text(
-                    "Schedule",
-                    style = JarvisTheme.type.screenTitle,
-                    color = c.textPrimary,
-                    modifier = Modifier.semantics { heading() },
+            Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Schedule",
+                        style = JarvisTheme.type.screenTitle,
+                        color = c.textPrimary,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        "${headerDate(today)} · now ${clockTime(ui.now.toLocalTime(), use24)}",
+                        style = JarvisTheme.type.caption,
+                        color = c.textSecondary,
+                    )
+                }
+                JarvisIconButton(
+                    JarvisIcons.Plus,
+                    "Add to Schedule",
+                    onClick = onAdd,
+                    style = ButtonStyle.Edged,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    modifier = Modifier.testTag("addScheduleButton"),
                 )
+            }
+        }
+        if (notice != null) {
+            item(key = "notice") {
                 Text(
-                    "${headerDate(today)} · now ${clockTime(ui.now.toLocalTime(), use24)}",
+                    notice,
                     style = JarvisTheme.type.caption,
                     color = c.textSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .pressable(onClick = onDismissNotice, onClickLabel = "Dismiss")
+                        .testTag("scheduleNotice"),
                 )
             }
         }

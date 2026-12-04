@@ -82,4 +82,54 @@ class ScheduleTest {
         assertTrue(ui.days.isNotEmpty())
         assertTrue(ui.days.all { it.items.isNotEmpty() })
     }
+
+    @Test fun `items past the seven-day window wait until they are inside it`() {
+        val items = listOf(allDay(1, today.plusDays(6)), allDay(2, today.plusDays(7)), timed(3, today.plusDays(9), 9))
+        val ui = buildSchedule(items, now)
+        assertEquals(listOf("1"), ui.days.flatMap { it.items }.map { it.id })
+        assertNull(ui.nextUp)
+    }
+
+    @Test fun `the add form names what is wrong`() {
+        assertEquals("Give it a title.", addProblem("  ", ScheduleKind.Reminder, today, null, now))
+        assertEquals("That day has already passed.", addProblem("x", ScheduleKind.DueDate, today.minusDays(1), null, now))
+        assertEquals("That time has already passed.", addProblem("x", ScheduleKind.Reminder, today, LocalTime.of(9, 0), now))
+        assertEquals("That time has already passed.", addProblem("x", ScheduleKind.Session, today, LocalTime.of(14, 25), now))
+        assertEquals("Automatic runs come from the desktop.", addProblem("x", ScheduleKind.AutomaticRun, today, null, now))
+        // A due date today is fine at any hour, and so is an all-day reminder today.
+        assertNull(addProblem("Paper", ScheduleKind.DueDate, today, LocalTime.of(9, 0), now))
+        assertNull(addProblem("Call", ScheduleKind.Reminder, today, null, now))
+        assertNull(addProblem("Call", ScheduleKind.Reminder, today, LocalTime.of(15, 0), now))
+    }
+
+    @Test fun `the form starts at the next whole hour, or tomorrow at 9 late at night`() {
+        assertEquals(today to LocalTime.of(15, 0), defaultStart(now))
+        assertEquals(today to LocalTime.of(10, 0), defaultStart(today.atTime(9, 0)))
+        assertEquals(today.plusDays(1) to LocalTime.of(9, 0), defaultStart(today.atTime(22, 10)))
+        assertEquals(today.plusDays(1) to LocalTime.of(9, 0), defaultStart(today.atTime(23, 40)))
+    }
+
+    @Test fun `a later item says when it will show up`() {
+        assertNull(laterNotice(today.plusDays(6), today, Locale.US))
+        assertEquals(
+            "Added for Fri, Dec 18. Schedule shows the next 7 days, so it appears here from Dec 12.",
+            laterNotice(LocalDate.of(2026, 12, 18), today, Locale.US),
+        )
+    }
+
+    @Test fun `view model adds through the repository and turns down a past time`() {
+        val repo = FakeScheduleRepository(today)
+        val vm = ScheduleViewModel(repo, flowOf(now), now, clock = { now })
+        assertEquals(false, vm.add("Too late", ScheduleKind.Reminder, today, LocalTime.of(8, 0)))
+        assertEquals(6, repo.items.value.size)
+
+        assertTrue(vm.add(" Call the shop ", ScheduleKind.Reminder, today.plusDays(2), LocalTime.of(15, 0)))
+        val added = repo.items.value.last()
+        assertEquals("Call the shop", added.title)
+        assertEquals(LocalTime.of(15, 0), added.time)
+
+        // A due date drops any time the form had.
+        assertTrue(vm.add("Essay", ScheduleKind.DueDate, today.plusDays(1), LocalTime.of(15, 0)))
+        assertNull(repo.items.value.last().time)
+    }
 }

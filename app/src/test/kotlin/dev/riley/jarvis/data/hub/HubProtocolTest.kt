@@ -116,5 +116,12 @@ class HubProtocolTest {
         assertEquals("t1", JSONObject(HubOut.TaskDelete("t1").encode()).getString("id"))
         assertFalse(JSONObject(HubOut.ScheduleList().encode()).has("days"))
         assertEquals(14, JSONObject(HubOut.ScheduleList(14).encode()).getInt("days"))
+        val timed = JSONObject(HubOut.ScheduleAdd("c2", "reminder", "Call", "2026-12-04", "15:00").encode())
+        assertEquals("schedule.add", timed.getString("type"))
+        assertEquals("c2", timed.getString("client_id"))
+        assertEquals("reminder", timed.getString("kind"))
+        assertEquals("2026-12-04", timed.getString("date"))
+        assertEquals("15:00", timed.getString("time"))
+        assertFalse(JSONObject(HubOut.ScheduleAdd("c3", "due", "Essay", "2026-12-08", null).encode()).has("time"))
     }
 }
