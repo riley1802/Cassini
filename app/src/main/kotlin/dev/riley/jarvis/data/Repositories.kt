@@ -31,6 +31,13 @@ interface TaskRepository {
 interface ScheduleRepository {
     /** Everything scheduled, past and future; the Schedule screen picks what is still ahead. */
     val items: StateFlow<List<ScheduledItem>>
+    /**
+     * Adds one of Riley's own items: a reminder, a due date or a session. [time] is null for an
+     * all-day item, and always null for a due date.
+     */
+    fun add(title: String, kind: ScheduleKind, date: java.time.LocalDate, time: java.time.LocalTime?)
+    /** A short line to show on the Schedule when an add didn't go through, else null. */
+    val notice: StateFlow<String?>
 }
 
 interface WorkspaceRepository {

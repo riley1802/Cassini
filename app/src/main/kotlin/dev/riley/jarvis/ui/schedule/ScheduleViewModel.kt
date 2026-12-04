@@ -2,10 +2,12 @@ package dev.riley.jarvis.ui.schedule
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.riley.jarvis.data.ScheduleKind
 import dev.riley.jarvis.data.ScheduleRepository
 import dev.riley.jarvis.data.ScheduledItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -30,16 +32,21 @@ data class ScheduleUi(
     val days: List<ScheduleDay>,
 )
 
+/** How many days the Schedule shows, today included (the hub sends the same window). */
+const val SCHEDULE_DAYS = 7
+
 /**
- * Picks what is still ahead of [now]: timed items that haven't started, and all-day items
- * from today on. The earliest timed item becomes Next up; the rest are grouped by day,
- * all-day items first within a day, then by time.
+ * Picks what is still ahead of [now] within the [SCHEDULE_DAYS] window: timed items that haven't
+ * started, and all-day items from today on. The earliest timed item becomes Next up; the rest are
+ * grouped by day, all-day items first within a day, then by time.
  */
 fun buildSchedule(items: List<ScheduledItem>, now: LocalDateTime): ScheduleUi {
     val today = now.toLocalDate()
+    val lastDay = today.plusDays(SCHEDULE_DAYS - 1L)
     val ahead = items.filter { item ->
         val start = item.startsAt
-        if (start == null) !item.date.isBefore(today) else start.isAfter(now)
+        val upcoming = if (start == null) !item.date.isBefore(today) else start.isAfter(now)
+        upcoming && !item.date.isAfter(lastDay)
     }
     val nextUp = ahead.filter { !it.isAllDay }.minByOrNull { it.startsAt!! }
     val days = ahead
@@ -86,11 +93,55 @@ fun minuteTicker(clock: () -> LocalDateTime = LocalDateTime::now): Flow<LocalDat
     }
 }
 
+/** Kinds Riley can add himself, in the order the form offers them. Automatic runs come from the desktop. */
+val ADDABLE_KINDS = listOf(ScheduleKind.Reminder, ScheduleKind.DueDate, ScheduleKind.Session)
+
+/**
+ * Why the add form can't be sent as it stands, or null when it can. A due date never has a
+ * time, so only reminders and sessions can be in the past within today.
+ */
+fun addProblem(title: String, kind: ScheduleKind, date: LocalDate, time: LocalTime?, now: LocalDateTime): String? = when {
+    title.isBlank() -> "Give it a title."
+    kind !in ADDABLE_KINDS -> "Automatic runs come from the desktop."
+    date.isBefore(now.toLocalDate()) -> "That day has already passed."
+    kind != ScheduleKind.DueDate && time != null && !date.atTime(time).isAfter(now) -> "That time has already passed."
+    else -> null
+}
+
+/** Shown after an add whose day is past the window, so the item doesn't seem to have vanished. */
+fun laterNotice(date: LocalDate, today: LocalDate, locale: Locale = Locale.getDefault()): String? {
+    val firstShown = date.minusDays(SCHEDULE_DAYS - 1L)
+    if (!firstShown.isAfter(today)) return null
+    val on = date.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
+    val from = firstShown.format(DateTimeFormatter.ofPattern("MMM d", locale))
+    return "Added for $on. Schedule shows the next $SCHEDULE_DAYS days, so it appears here from $from."
+}
+
 class ScheduleViewModel(
-    repo: ScheduleRepository,
+    private val repo: ScheduleRepository,
     ticker: Flow<LocalDateTime> = minuteTicker(),
     initialNow: LocalDateTime = LocalDateTime.now(),
+    private val clock: () -> LocalDateTime = LocalDateTime::now,
 ) : ViewModel() {
     val ui: StateFlow<ScheduleUi> = combine(repo.items, ticker) { items, now -> buildSchedule(items, now) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), buildSchedule(repo.items.value, initialNow))
+
+    private val later = MutableStateFlow<String?>(null)
+
+    /** The line above the list: the hub's word on a failed add, else a note about a later item. */
+    val notice: StateFlow<String?> = combine(repo.notice, later) { hub, note -> hub ?: note }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.notice.value)
+
+    /** Adds the item and returns true, or returns false (sending nothing) when [addProblem] objects. */
+    fun add(title: String, kind: ScheduleKind, date: LocalDate, time: LocalTime?): Boolean {
+        val now = clock()
+        if (addProblem(title, kind, date, time, now) != null) return false
+        repo.add(title, kind, date, if (kind == ScheduleKind.DueDate) null else time)
+        later.value = laterNotice(date, now.toLocalDate())
+        return true
+    }
+
+    fun dismissNotice() {
+        later.value = null
+    }
 }

@@ -262,6 +262,25 @@ sealed interface HubOut {
         override val type = "task.delete"
         override fun fields(o: JSONObject) { o.put("id", id) }
     }
+    /** One of Riley's own items. [kind] is the wire name: `reminder`, `due` or `session`. */
+    data class ScheduleAdd(
+        override val clientId: String,
+        val kind: String,
+        val title: String,
+        /** `YYYY-MM-DD`. */
+        val date: String,
+        /** `HH:MM`, 24-hour, or null for all day. */
+        val time: String?,
+    ) : Acked {
+        override val type = "schedule.add"
+        override fun fields(o: JSONObject) {
+            o.put("client_id", clientId)
+            o.put("kind", kind)
+            o.put("title", title)
+            o.put("date", date)
+            if (time != null) o.put("time", time)
+        }
+    }
     /** The hub answers with today and the next six days unless [days] says otherwise. */
     data class ScheduleList(val days: Int? = null) : HubOut {
         override val type = "schedule.list"

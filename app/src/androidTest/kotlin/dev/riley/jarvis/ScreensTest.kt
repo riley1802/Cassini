@@ -67,6 +67,17 @@ class ScreensTest {
         rule.onNodeWithTag(cable).assertIsDisplayed()
     }
 
+    @Test fun schedule_plusButtonAddsAnItem() {
+        rule.onNodeWithTag("tabSchedule").performClick()
+        rule.onNodeWithTag("addScheduleButton").performClick()
+        rule.onNodeWithTag("addScheduleForm").assertIsDisplayed()
+        rule.onNodeWithTag("scheduleTitleField").performTextInput("Call the shop")
+        rule.onNodeWithTag("dayTomorrow").performClick()
+        rule.onNodeWithTag("addScheduleSubmit").performClick()
+        rule.onNodeWithTag("addScheduleForm").assertDoesNotExist()
+        rule.onNodeWithTag("schedule:Call the shop").assertExists()
+    }
+
     @Test fun make_showsTemplatesAndArtifacts() {
         rule.onNodeWithTag("tabMake").performClick()
         rule.onNodeWithTag("makeHero").assertIsDisplayed()

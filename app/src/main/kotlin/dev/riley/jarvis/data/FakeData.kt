@@ -154,7 +154,7 @@ class FakeVoiceController(private val scope: CoroutineScope) : VoiceController {
  * [today] is a parameter so tests can pin the date.
  */
 class FakeScheduleRepository(today: java.time.LocalDate = java.time.LocalDate.now()) : ScheduleRepository {
-    override val items: StateFlow<List<ScheduledItem>> = MutableStateFlow(
+    private val state = MutableStateFlow(
         listOf(
             ScheduledItem(
                 "1", "Switch Flint to the faster server", ScheduleKind.AutomaticRun,
@@ -166,5 +166,15 @@ class FakeScheduleRepository(today: java.time.LocalDate = java.time.LocalDate.no
             ScheduledItem("5", "Morning brief", ScheduleKind.Reminder, today.plusDays(2), java.time.LocalTime.of(9, 0)),
             ScheduledItem("6", "Set up the PIA VPN", ScheduleKind.DueDate, today.plusDays(3)),
         ),
-    ).asStateFlow()
+    )
+    override val items: StateFlow<List<ScheduledItem>> = state.asStateFlow()
+    override val notice: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
+    private var nextId = 7
+
+    override fun add(title: String, kind: ScheduleKind, date: java.time.LocalDate, time: java.time.LocalTime?) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty() || kind == ScheduleKind.AutomaticRun) return
+        val at = if (kind == ScheduleKind.DueDate) null else time
+        state.value = state.value + ScheduledItem((nextId++).toString(), trimmed, kind, date, at)
+    }
 }

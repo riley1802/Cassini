@@ -39,6 +39,7 @@ import dev.riley.jarvis.ui.sessions.SessionsSheetContent
 import dev.riley.jarvis.ui.settings.SettingsActions
 import dev.riley.jarvis.ui.settings.SettingsSheetContent
 import dev.riley.jarvis.ui.settings.SettingsViewModel
+import dev.riley.jarvis.ui.schedule.AddScheduleContent
 import dev.riley.jarvis.ui.schedule.ScheduleScreen
 import dev.riley.jarvis.ui.schedule.ScheduleViewModel
 import dev.riley.jarvis.ui.tasks.TasksScreen
@@ -47,7 +48,7 @@ import dev.riley.jarvis.ui.theme.JarvisMotion
 import dev.riley.jarvis.ui.theme.JarvisTheme
 
 /** Which sheet, if any, is over the page. Only one at a time, like the reference. */
-enum class Overlay { None, Sessions, Settings, AddToChat }
+enum class Overlay { None, Sessions, Settings, AddToChat, AddSchedule }
 
 /**
  * The whole app: drawer underneath, the tabbed page on top, sheets above that.
@@ -135,7 +136,7 @@ fun JarvisApp(graph: AppGraph, hubNote: String? = null) {
                             artifacts = graph.workspace.artifacts,
                             onNew = { tab = Tab.Chat },
                         )
-                        Tab.Schedule -> ScheduleTab(scheduleVm)
+                        Tab.Schedule -> ScheduleTab(scheduleVm) { overlay = Overlay.AddSchedule }
                     }
                 }
                 BottomBar(
@@ -158,6 +159,9 @@ fun JarvisApp(graph: AppGraph, hubNote: String? = null) {
                 onPhotos = { close(); pickers.photos() },
                 onFiles = { close(); pickers.files() },
             )
+        }
+        JarvisSheet(overlay == Overlay.AddSchedule, onDismiss = close, fullHeight = false, tag = "addScheduleSheet") {
+            AddScheduleContent(onAdd = scheduleVm::add, onClose = close)
         }
         JarvisSheet(overlay == Overlay.Settings, onDismiss = close, tag = "settingsSheet") {
             SettingsSheetContent(
@@ -229,7 +233,8 @@ private fun TasksTab(vm: TasksViewModel) {
 }
 
 @Composable
-private fun ScheduleTab(vm: ScheduleViewModel) {
+private fun ScheduleTab(vm: ScheduleViewModel, onAdd: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    ScheduleScreen(ui)
+    val notice by vm.notice.collectAsStateWithLifecycle()
+    ScheduleScreen(ui, onAdd = onAdd, notice = notice, onDismissNotice = vm::dismissNotice)
 }
