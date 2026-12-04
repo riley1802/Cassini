@@ -36,8 +36,20 @@ interface ScheduleRepository {
      * all-day item, and always null for a due date.
      */
     fun add(title: String, kind: ScheduleKind, date: java.time.LocalDate, time: java.time.LocalTime?)
-    /** A short line to show on the Schedule when an add didn't go through, else null. */
+    /**
+     * Deletes an item Riley or an agent added, for good (the screen holds it back for Undo
+     * first). Automatic runs come from the desktop's timers and can't be deleted.
+     */
+    fun delete(id: String)
+    /** A short line to show on the Schedule when an add or a delete didn't go through, else null. */
     val notice: StateFlow<String?>
+    /** Clears [notice] when Riley dismisses it. */
+    fun clearNotice() {}
+    /**
+     * True once [items] holds the hub's own list. Before that it is empty because nothing has
+     * arrived yet, not because nothing is scheduled, so alerts aren't cleared on it.
+     */
+    val synced: StateFlow<Boolean>
 }
 
 interface WorkspaceRepository {

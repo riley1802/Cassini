@@ -1,5 +1,10 @@
 package dev.riley.jarvis.ui.schedule
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import dev.riley.jarvis.ui.components.SwipeToDelete
+import dev.riley.jarvis.ui.components.UndoBar
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,78 +58,96 @@ fun ScheduleScreen(
     onAdd: () -> Unit = {},
     notice: String? = null,
     onDismissNotice: () -> Unit = {},
+    onDelete: (ScheduledItem) -> Unit = {},
+    held: ScheduledItem? = null,
+    onUndo: () -> Unit = {},
 ) {
     val c = JarvisTheme.colors
     val use24 = DateFormat.is24HourFormat(LocalContext.current)
     val today = ui.now.toLocalDate()
-    LazyColumn(
-        modifier.fillMaxSize().testTag("scheduleScreen"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-    ) {
-        item(key = "header") {
-            Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Schedule",
-                        style = JarvisTheme.type.screenTitle,
-                        color = c.textPrimary,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        "${headerDate(today)} · now ${clockTime(ui.now.toLocalTime(), use24)}",
-                        style = JarvisTheme.type.caption,
-                        color = c.textSecondary,
+    Column(modifier.fillMaxSize().testTag("scheduleScreen")) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+        ) {
+            item(key = "header") {
+                Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Schedule",
+                            style = JarvisTheme.type.screenTitle,
+                            color = c.textPrimary,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            "${headerDate(today)} · now ${clockTime(ui.now.toLocalTime(), use24)}",
+                            style = JarvisTheme.type.caption,
+                            color = c.textSecondary,
+                        )
+                    }
+                    JarvisIconButton(
+                        JarvisIcons.Plus,
+                        "Add to Schedule",
+                        onClick = onAdd,
+                        style = ButtonStyle.Edged,
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        modifier = Modifier.testTag("addScheduleButton"),
                     )
                 }
-                JarvisIconButton(
-                    JarvisIcons.Plus,
-                    "Add to Schedule",
-                    onClick = onAdd,
-                    style = ButtonStyle.Edged,
-                    size = 40.dp,
-                    iconSize = 20.dp,
-                    modifier = Modifier.testTag("addScheduleButton"),
-                )
+            }
+            if (notice != null) {
+                item(key = "notice") {
+                    Text(
+                        notice,
+                        style = JarvisTheme.type.caption,
+                        color = c.textSecondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .pressable(onClick = onDismissNotice, onClickLabel = "Dismiss")
+                            .testTag("scheduleNotice"),
+                    )
+                }
+            }
+            ui.nextUp?.let { next ->
+                item(key = "next") {
+                    SwipeToDelete(next.deletable, onDelete = { onDelete(next) }, modifier = Modifier.animateItem()) {
+                        NextUpCard(next, ui, use24)
+                    }
+                }
+            }
+            if (ui.nextUp == null && ui.days.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        "Nothing scheduled.",
+                        style = JarvisTheme.type.body,
+                        color = c.textSecondary,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+                }
+            }
+            ui.days.forEach { day ->
+                item(key = "day:${day.date}") {
+                    Text(
+                        dayLabel(day.date, today),
+                        style = JarvisTheme.type.caption,
+                        color = c.textTertiary,
+                        modifier = Modifier
+                            .padding(top = 20.dp, bottom = 6.dp)
+                            .semantics { heading() }
+                            .testTag("day:${day.date}"),
+                    )
+                }
+                items(day.items, key = { it.id }) { item ->
+                    SwipeToDelete(item.deletable, onDelete = { onDelete(item) }, modifier = Modifier.animateItem()) {
+                        ScheduleRow(item, use24)
+                    }
+                }
             }
         }
-        if (notice != null) {
-            item(key = "notice") {
-                Text(
-                    notice,
-                    style = JarvisTheme.type.caption,
-                    color = c.textSecondary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
-                        .pressable(onClick = onDismissNotice, onClickLabel = "Dismiss")
-                        .testTag("scheduleNotice"),
-                )
-            }
-        }
-        ui.nextUp?.let { next -> item(key = "next") { NextUpCard(next, ui, use24) } }
-        if (ui.nextUp == null && ui.days.isEmpty()) {
-            item(key = "empty") {
-                Text(
-                    "Nothing scheduled.",
-                    style = JarvisTheme.type.body,
-                    color = c.textSecondary,
-                    modifier = Modifier.padding(vertical = 24.dp),
-                )
-            }
-        }
-        ui.days.forEach { day ->
-            item(key = "day:${day.date}") {
-                Text(
-                    dayLabel(day.date, today),
-                    style = JarvisTheme.type.caption,
-                    color = c.textTertiary,
-                    modifier = Modifier
-                        .padding(top = 20.dp, bottom = 6.dp)
-                        .semantics { heading() }
-                        .testTag("day:${day.date}"),
-                )
-            }
-            items(day.items, key = { it.id }) { item -> ScheduleRow(item, use24, Modifier.animateItem()) }
+        AnimatedVisibility(held != null, enter = fadeIn(), exit = fadeOut()) {
+            UndoBar(held?.title.orEmpty(), onUndo)
         }
     }
 }

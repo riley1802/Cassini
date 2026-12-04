@@ -78,6 +78,16 @@ class ScreensTest {
         rule.onNodeWithTag("schedule:Call the shop").assertExists()
     }
 
+    @Test fun schedule_swipeDeletesWithUndo() {
+        val approve = "schedule:Approve the backend plan" // due tomorrow in the sample data
+        rule.onNodeWithTag("tabSchedule").performClick()
+        rule.onNodeWithTag(approve).performTouchInput { swipeLeft() }
+        rule.onNodeWithTag("undoBar").assertIsDisplayed()
+        rule.onNodeWithTag(approve).assertDoesNotExist()
+        rule.onNodeWithTag("undoDelete").performClick()
+        rule.onNodeWithTag(approve).assertIsDisplayed()
+    }
+
     @Test fun make_showsTemplatesAndArtifacts() {
         rule.onNodeWithTag("tabMake").performClick()
         rule.onNodeWithTag("makeHero").assertIsDisplayed()

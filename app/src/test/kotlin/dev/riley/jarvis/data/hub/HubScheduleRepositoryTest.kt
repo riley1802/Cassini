@@ -25,12 +25,14 @@ class HubScheduleRepositoryTest {
     fun signingInAsksAndShowsRunsAndAddedItems() = runTest(UnconfinedTestDispatcher()) {
         val repo = HubScheduleRepository(frames, { sent += it; true }, { queued += it }, backgroundScope, refreshMs = null)
         frames.emit(HubIn.AuthOk("pin", false, "t"))
-        assertEquals(listOf<HubOut>(HubOut.ScheduleList()), sent)
+        assertEquals(listOf<HubOut>(HubOut.ScheduleList(HubScheduleRepository.FETCH_DAYS)), sent)
+        assertEquals(false, repo.synced.value)
 
         frames.emit(HubIn.Schedule(listOf(
             item("run:backup:2026-12-04T05:00", "automatic", "Backup", "05:00"),
             item("u1", "due", "Paper", null),
         ), "ok"))
+        assertEquals(true, repo.synced.value)
         val (run, due) = repo.items.value
         assertEquals(ScheduleKind.AutomaticRun, run.kind)
         assertEquals(LocalTime.of(5, 0), run.time)
@@ -120,5 +122,54 @@ class HubScheduleRepositoryTest {
         frames.emit(HubIn.Error("task.add", "c1", "bad_request", "nope"))
         assertEquals(1, repo.items.value.size)
         assertNull(repo.notice.value)
+    }
+
+    @Test
+    fun aDeleteTakesItOffAndTellsTheHub() = runTest(UnconfinedTestDispatcher()) {
+        val repo = repo(backgroundScope)
+        frames.emit(HubIn.Schedule(listOf(item("run:x", "automatic", "Backup", "05:00"), item("u1", "reminder", "Call")), "ok"))
+        sent.clear()
+        repo.delete("u1")
+        assertEquals(listOf("run:x"), repo.items.value.map { it.id })
+        assertEquals(listOf<HubOut>(HubOut.ScheduleDelete("u1")), sent)
+
+        // The desktop's runs stay, and nothing is sent for them.
+        repo.delete("run:x")
+        assertEquals(listOf("run:x"), repo.items.value.map { it.id })
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun aDeleteThatCantBeSentPutsItBack() = runTest(UnconfinedTestDispatcher()) {
+        val repo = HubScheduleRepository(frames, { false }, { queued += it }, backgroundScope, refreshMs = null)
+        frames.emit(HubIn.Schedule(listOf(item("u1", "reminder", "A"), item("u2", "reminder", "B")), "ok"))
+        repo.delete("u1")
+        assertEquals(listOf("u1", "u2"), repo.items.value.map { it.id })
+        assertEquals(HubTaskRepository.OFFLINE, repo.notice.value)
+        repo.clearNotice()
+        assertNull(repo.notice.value)
+    }
+
+    @Test
+    fun anItemNotYetOnTheHubIsntDeleted() = runTest(UnconfinedTestDispatcher()) {
+        val repo = repo(backgroundScope)
+        repo.add("Call", ScheduleKind.Reminder, LocalDate.of(2026, 12, 4), LocalTime.of(15, 0))
+        repo.delete("local:c1")
+        assertEquals(listOf("local:c1"), repo.items.value.map { it.id })
+        assertEquals(emptyList<Any>(), sent)
+        assertEquals(true, repo.notice.value?.contains("still on its way"))
+    }
+
+    @Test
+    fun aRefusedDeleteFetchesTheListAgain() = runTest(UnconfinedTestDispatcher()) {
+        val repo = repo(backgroundScope)
+        frames.emit(HubIn.Schedule(listOf(item("u1", "reminder", "Call")), "ok"))
+        repo.delete("u1")
+        sent.clear()
+        frames.emit(HubIn.Error("schedule.delete", null, "not_found", "No such item."))
+        assertEquals("No such item.", repo.notice.value)
+        assertEquals(listOf<HubOut>(HubOut.ScheduleList(HubScheduleRepository.FETCH_DAYS)), sent)
+        frames.emit(HubIn.Schedule(listOf(item("u1", "reminder", "Call")), "ok"))
+        assertEquals(listOf("u1"), repo.items.value.map { it.id })
     }
 }

@@ -22,9 +22,15 @@ import dev.riley.jarvis.data.hub.HubClient
 import dev.riley.jarvis.data.hub.HubScheduleRepository
 import dev.riley.jarvis.data.hub.HubTaskRepository
 import dev.riley.jarvis.data.hub.PrefsChatIdStore
+import dev.riley.jarvis.alerts.AlertScheduler
+import dev.riley.jarvis.alerts.planAlerts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 
 /**
  * Hand-wired dependencies. Swapping a fake for the real backend is a one-line change here,
@@ -48,4 +54,19 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     val settings: SettingsRepository = FakeSettingsRepository()
     val voice: VoiceController = FakeVoiceController(appScope)
     val attachments: AttachmentStore = LocalAttachmentStore(context.applicationContext)
+
+    /** The phone's own Schedule alerts; none in the on-device UI tests. */
+    private val alerts: AlertScheduler? = if (sampleData) null else AlertScheduler(context.applicationContext)
+
+    init {
+        // Each time the Schedule changes, the alarms follow it: new items get theirs, deleted
+        // ones lose theirs. Nothing changes until the hub's own list has arrived.
+        alerts?.let { scheduler ->
+            appScope.launch {
+                combine(schedule.items, schedule.synced) { items, synced -> if (synced) items else null }
+                    .conflate()
+                    .collect { items -> if (items != null) scheduler.apply(planAlerts(items, LocalDateTime.now())) }
+            }
+        }
+    }
 }

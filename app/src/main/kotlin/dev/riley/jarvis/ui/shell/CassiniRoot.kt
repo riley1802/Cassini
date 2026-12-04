@@ -22,7 +22,7 @@ import dev.riley.jarvis.ui.theme.JarvisMotion
  * up with a "reconnecting" line, and only a sign-in the hub no longer accepts returns here.
  */
 @Composable
-fun CassiniRoot(graph: AppGraph, passkeys: Passkeys) {
+fun CassiniRoot(graph: AppGraph, passkeys: Passkeys, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
     val signIn = viewModel { SignInViewModel(graph.hub) }
     val ui by signIn.ui.collectAsStateWithLifecycle()
     val link by graph.hub.link.collectAsStateWithLifecycle()
@@ -32,7 +32,7 @@ fun CassiniRoot(graph: AppGraph, passkeys: Passkeys) {
         label = "signedIn",
     ) { signedIn ->
         if (signedIn) {
-            JarvisApp(graph, hubNote = hubNote(link))
+            JarvisApp(graph, hubNote = hubNote(link), openTab = openTab, onTabOpened = onTabOpened)
         } else {
             SignInScreen(signIn, passkeys, deviceName = Build.MODEL ?: "Phone", ui = ui)
         }

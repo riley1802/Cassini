@@ -169,6 +169,7 @@ class FakeScheduleRepository(today: java.time.LocalDate = java.time.LocalDate.no
     )
     override val items: StateFlow<List<ScheduledItem>> = state.asStateFlow()
     override val notice: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
+    override val synced: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
     private var nextId = 7
 
     override fun add(title: String, kind: ScheduleKind, date: java.time.LocalDate, time: java.time.LocalTime?) {
@@ -176,5 +177,9 @@ class FakeScheduleRepository(today: java.time.LocalDate = java.time.LocalDate.no
         if (trimmed.isEmpty() || kind == ScheduleKind.AutomaticRun) return
         val at = if (kind == ScheduleKind.DueDate) null else time
         state.value = state.value + ScheduledItem((nextId++).toString(), trimmed, kind, date, at)
+    }
+
+    override fun delete(id: String) {
+        state.value = state.value.filterNot { it.id == id && it.kind != ScheduleKind.AutomaticRun }
     }
 }

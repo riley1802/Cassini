@@ -282,6 +282,11 @@ sealed interface HubOut {
         }
     }
     /** The hub answers with today and the next six days unless [days] says otherwise. */
+    /** Deletes an added item; the hub refuses automatic runs. */
+    data class ScheduleDelete(val id: String) : HubOut {
+        override val type = "schedule.delete"
+        override fun fields(o: JSONObject) { o.put("id", id) }
+    }
     data class ScheduleList(val days: Int? = null) : HubOut {
         override val type = "schedule.list"
         override fun fields(o: JSONObject) { if (days != null) o.put("days", days) }

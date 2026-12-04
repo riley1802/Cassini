@@ -20,6 +20,9 @@ import java.util.UUID
  * automatic runs. Asked for each time the app signs in, and again every [refreshMs] while the app
  * runs, so a new day's runs show up; added and deleted items arrive as events in between.
  *
+ * It asks for [FETCH_DAYS] days, more than the screen shows, so the phone's alerts know about
+ * items further ahead than the Schedule's own week.
+ *
  * Riley's own items show the moment he adds them, and stay through a refresh until the hub
  * has acked them; [sendQueued] resends them after a dropped connection.
  */
@@ -40,6 +43,9 @@ class HubScheduleRepository(
     private val _notice = MutableStateFlow<String?>(null)
     override val notice: StateFlow<String?> = _notice.asStateFlow()
 
+    private val _synced = MutableStateFlow(false)
+    override val synced: StateFlow<Boolean> = _synced.asStateFlow()
+
     /** Added items the hub hasn't acked yet, by client id. */
     private val pending = LinkedHashMap<String, ScheduledItem>()
 
@@ -49,7 +55,7 @@ class HubScheduleRepository(
             scope.launch {
                 while (true) {
                     delay(refreshMs)
-                    send(HubOut.ScheduleList())
+                    send(HubOut.ScheduleList(FETCH_DAYS))
                 }
             }
         }
@@ -71,10 +77,36 @@ class HubScheduleRepository(
         sendQueued(HubOut.ScheduleAdd(clientId, wire, trimmed, date.toString(), at?.format(HH_MM)))
     }
 
+    override fun clearNotice() {
+        _notice.value = null
+    }
+
+    override fun delete(id: String) {
+        synchronized(lock) {
+            val index = state.value.indexOfFirst { it.id == id }
+            if (index < 0) return
+            val item = state.value[index]
+            if (!item.deletable) return
+            if (id.startsWith(LOCAL)) {
+                _notice.value = "That one is still on its way to the hub, so it wasn't deleted. Try again in a moment."
+                return
+            }
+            _notice.value = null
+            state.value = state.value.filterNot { it.id == id }
+            if (!send(HubOut.ScheduleDelete(id))) {
+                state.value = state.value.toMutableList().apply { add(minOf(index, size), item) }
+                _notice.value = HubTaskRepository.OFFLINE
+            }
+        }
+    }
+
     private fun onFrame(frame: HubIn) {
         when (frame) {
-            is HubIn.AuthOk -> send(HubOut.ScheduleList())
-            is HubIn.Schedule -> state.value = frame.items.mapNotNull(::toItem) + pending.values
+            is HubIn.AuthOk -> send(HubOut.ScheduleList(FETCH_DAYS))
+            is HubIn.Schedule -> {
+                state.value = frame.items.mapNotNull(::toItem) + pending.values
+                _synced.value = true
+            }
             is HubIn.ScheduleAck -> {
                 pending.remove(frame.clientId)
                 val local = localId(frame.clientId)
@@ -83,12 +115,19 @@ class HubScheduleRepository(
             }
             is HubIn.ScheduleChanged -> toItem(frame.item)?.let { upsert(it) }
             is HubIn.ScheduleDeleted -> state.value = state.value.filterNot { it.id == frame.id }
-            is HubIn.Error -> {
-                if (frame.forType != "schedule.add") return
-                frame.clientId?.let { cid ->
-                    pending.remove(cid)?.let { gone -> state.value = state.value.filterNot { it.id == gone.id } }
+            is HubIn.Error -> when (frame.forType) {
+                "schedule.add" -> {
+                    frame.clientId?.let { cid ->
+                        pending.remove(cid)?.let { gone -> state.value = state.value.filterNot { it.id == gone.id } }
+                    }
+                    _notice.value = frame.text ?: "The hub didn't take that."
                 }
-                _notice.value = frame.text ?: "The hub didn't take that."
+                "schedule.delete" -> {
+                    _notice.value = frame.text ?: "The hub didn't take that."
+                    // The row is already gone here; get the hub's own list back.
+                    send(HubOut.ScheduleList(FETCH_DAYS))
+                }
+                else -> Unit
             }
             else -> Unit
         }
@@ -99,9 +138,13 @@ class HubScheduleRepository(
     }
 
     companion object {
-        private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        /** How far ahead the app asks the hub for items: the most the hub allows. */
+        const val FETCH_DAYS = 62
 
-        private fun localId(clientId: String) = "local:$clientId"
+        private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        private const val LOCAL = "local:"
+
+        private fun localId(clientId: String) = "$LOCAL$clientId"
 
         fun kind(wire: String): ScheduleKind = when (wire) {
             "automatic" -> ScheduleKind.AutomaticRun
