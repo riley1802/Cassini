@@ -19,11 +19,14 @@ to the Cassini hub on the NixOS desktop.
 ## Backend
 
 The code for the desktop side (the hub, the message router and the voice) is
-in [`backend/`](backend/README.md). Nix-forge deploys it to the desktop.
+in [`backend/`](backend/README.md). The desktop still runs Nix-forge's own
+older copy of it; switching Nix-forge to this repo is the next backend step.
 
 ## Docs
 
 The plan, design notes and research are in [`docs/`](docs/README.md).
+Coding agents start at [`QWEN.md`](QWEN.md) and
+[`docs/build-plan/`](docs/build-plan/README.md).
 
 ## Building by hand
 
