@@ -5,6 +5,8 @@ the desktop and are deployed by Nix-forge (listed below).
 
 ## In this repo
 
+- `build-plan/`: the brief for the overnight build agent: rules, what's built,
+  the roadmap, Riley's open picks and the brain-dump flow. Start there.
 - `plan/cassini-plan.md`: the whole Cassini plan, approved Dec 1 2026, with
   Riley's decisions in his own words. The file says "Jarvis" in older parts;
   that means Cassini.
@@ -19,9 +21,11 @@ the desktop and are deployed by Nix-forge (listed below).
 ## The backend
 
 The code for the desktop pieces (the hub, the message router and the voice)
-is in [`backend/`](../backend/README.md). Nix-forge (riley1802/Nix-forge)
-pins this repo and deploys that code; its modules hold only how each piece
-runs on the desktop.
+is in [`backend/`](../backend/README.md). The plan is for Nix-forge
+(riley1802/Nix-forge) to pin this repo and deploy that code, with its
+modules holding only how each piece runs on the desktop. That switch hasn't
+happened yet (Dec 8 2026): the desktop still runs Nix-forge's own older copy
+of the hub, router and voice.
 
 ## Only in Nix-forge
 

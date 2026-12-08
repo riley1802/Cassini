@@ -1,8 +1,12 @@
 # Cassini backend
 
 The code for the parts of Cassini that run on the NixOS desktop. This repo is
-where the code lives; Nix-forge (riley1802/Nix-forge) pins this repo and
-builds, configures and deploys it. Nothing here runs on its own.
+where the code lives. Nothing here runs on its own.
+
+Not live yet (Dec 8 2026): Nix-forge (riley1802/Nix-forge) still builds the
+desktop's hub, router and voice from its own older copy. The plan is for it
+to pin this repo and build, configure and deploy this code instead; see
+`docs/build-plan/roadmap.md`, step 1.1.
 
 | Folder | What it is | Its NixOS module in Nix-forge |
 |---|---|---|
@@ -23,5 +27,5 @@ nix-shell backend/hub/shell.nix --run 'cd backend/hub && python3 -m pytest -q'
 ```
 
 GitHub runs them on every push that touches `backend/`
-(`.github/workflows/backend.yml`), and Nix-forge runs them again before any
-deploy.
+(`.github/workflows/backend.yml`). Until Nix-forge pins this repo, its
+pre-deploy check runs the tests of its own copy, not these.
