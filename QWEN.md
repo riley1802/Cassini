@@ -17,3 +17,6 @@ Before you change anything, read these, in order:
 6. `docs/plan/cassini-plan.md`: the whole approved plan with Riley's own
    words. When it and `docs/build-plan/` disagree, `docs/build-plan/` is newer.
 7. `backend/hub/PROTOCOL.md`: the app-to-hub WebSocket protocol.
+8. `docs/neuro/README.md`: the neuro-support plan (Dec 9 2026). **Plan only;
+   nothing in it is built or approved to build.** Read it so your work does
+   not clash with it, and don't start any of it without Riley's go.

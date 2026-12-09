@@ -97,5 +97,10 @@ which first only if it matters.
 - Phone control by the phone model (plan item 8).
 - A Rules screen in Settings: "later goal once the system is more stable".
 - Profiles for other people: a parked idea, not a plan.
+- The neuro plan (Dec 9 2026): prompts, widgets, wrap-up, listening mode,
+  quiet guesses, the 21-day observation, Compose desktop apps for Minty and
+  Surface, and ActivityWatch. Plan only; the 22 chunks are in
+  `docs/neuro/rollout.md`. Not started, and each chunk needs Riley's go.
+  Picks 12 to 17 in `open-picks.md` block parts of it.
 - A full styling polish pass on every screen, so it looks finished. A
   standing goal; it waits on Riley's go.

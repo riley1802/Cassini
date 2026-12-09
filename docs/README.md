@@ -10,6 +10,9 @@ the desktop and are deployed by Nix-forge (listed below).
 - `plan/cassini-plan.md`: the whole Cassini plan, approved Dec 1 2026, with
   Riley's decisions in his own words. The file says "Jarvis" in older parts;
   that means Cassini.
+- `neuro/`: the plan for adapting Cassini, his devices and his rooms to
+  his brain (Dec 9 2026). **Plan only: nothing in it is built.** Start with
+  `neuro/README.md`; `neuro/decisions.md` is what Riley decided.
 - `app-design.md`: the app's look and feel, as Riley picked it.
 - `research/desktop-asr-vision-models.md`: the speech-to-text and vision
   model research for the desktop (Dec 1 2026).
