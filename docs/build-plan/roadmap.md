@@ -75,6 +75,9 @@ which first only if it matters.
   Turbo (`backend/voice`); whichever device was tapped last gets the mic and
   the reply. Always-listening with the "Cassini" / "Hey Cassini" wake word
   is a later goal, only once it's very reliable.
+- Dec 13: Riley moved the wake word up in priority, after a strong foundation.
+  Its new place in this order isn't decided; ask him. See
+  `../neuro/decisions.md` items 20 and 21.
 - Waits: nothing in the plan is open for tap to talk itself, but check
   pick 6 (how the agent tests on a real device) before claiming it works.
 

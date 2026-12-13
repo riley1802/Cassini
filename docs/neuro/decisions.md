@@ -139,9 +139,14 @@ Dec 9 decisions above. Still plan only.
     streamlined and fitted to him and to help with the autism and ADHD he is
     pretty sure he has: a Jarvis, limited to what can practically be done well.
 
-### Depends on something not built yet
-
-Hands-free capture (17) needs the wake word. The Dec 1 decision still stands:
-tap to talk first, and always-listening "Cassini" / "Hey Cassini" only once it
-is very reliable (`../plan/cassini-plan.md` item 14). Nothing on Dec 13 changed
-that.
+20. **Wake word moved up.** Hands-free capture (17) needs it, so the whole
+    wake word part of Cassini is now more important and moves earlier. A strong
+    foundation still comes first. This changes the priority of the Dec 1 "later
+    goal" (`../plan/cassini-plan.md` item 14). The reliability bar there has not
+    changed. The exact place in the build order is **not decided**: ask Riley.
+21. **How the project should feel.** His words: "The wake word is now more
+    important as well, that whole part of Cassini needs to be moved up but I
+    still want to make sure I have a strong foundation of Cassini to build out
+    on, I really want this project to stay very transparent and solid and
+    organized and I just dont want to feel overwhelmed by Cassini, the goal is
+    to help, not cause anxiety".
