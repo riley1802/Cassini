@@ -143,10 +143,19 @@ Dec 9 decisions above. Still plan only.
     wake word part of Cassini is now more important and moves earlier. A strong
     foundation still comes first. This changes the priority of the Dec 1 "later
     goal" (`../plan/cassini-plan.md` item 14). The reliability bar there has not
-    changed. The exact place in the build order is **not decided**: ask Riley.
+    changed. Its place in the build order: item 22.
 21. **How the project should feel.** His words: "The wake word is now more
     important as well, that whole part of Cassini needs to be moved up but I
     still want to make sure I have a strong foundation of Cassini to build out
     on, I really want this project to stay very transparent and solid and
     organized and I just dont want to feel overwhelmed by Cassini, the goal is
     to help, not cause anxiety".
+22. **Wake word order (Riley chose "C").**
+    1. The basics first: Cassini running on the desktop, sign-in on the phone,
+       real replies, tap to talk.
+    2. Alongside the basics, an early test on his Fold: does it hear "Cassini"
+       reliably? Check false triggers, missed calls and battery drain.
+    3. Then the hands-free wake word.
+    4. The resume card (16) comes after the wake word.
+
+    The test is not started. Pass marks for it are not decided: ask Riley.

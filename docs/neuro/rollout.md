@@ -35,7 +35,7 @@ How to read it:
 | 8 | Night | Separate `neuro` Postgres schema and role (events, prompts, acks, guesses). First confirm whether the disk is encrypted. | Row counts rise; the role cannot read other schemas |
 | 9 | Night. Needs pick 12 | **Now** and **Digest** lanes in the Android app and the desktop tray. Buttons: done, snooze, pause 2 h. Acks write to the hub. | A test prompt breaks through Do Not Disturb; each button writes a row |
 | 10 | You, 1 hr | Fold work mode that lets through only the Cassini app, calls and alarms. | A Mattermost message stays silent; a Cassini prompt gets through |
-| 11 | Night | Resume card, and a text-only wrap-up screen. Scope widened Dec 13: see `decisions.md` item 16. | A card appears after 15 min idle with last task, file, decision and next step |
+| 11 | Night | Resume card, and a text-only wrap-up screen. Scope widened Dec 13: see `decisions.md` item 16. Comes after the wake word (item 22). | A card appears after 15 min idle with last task, file, decision and next step |
 | 12 | Night. Needs the speech-to-text pick in `../build-plan/brain-dump.md` | Record button: hold to talk, upload to the hub, transcribe on the desktop with per-word timestamps. | A 10-second clip returns text with word times in seconds |
 | 13 | Night | Food and drink log with the optional voice note attached. | The transcript shows on the log entry |
 
