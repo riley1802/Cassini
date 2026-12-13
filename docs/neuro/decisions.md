@@ -111,3 +111,37 @@ his rambles for him to approve later. He said he liked this concept.
 ## Not decided (so do not build on it)
 
 See picks 12 to 17 in `../build-plan/open-picks.md`.
+
+## Dec 13 2026
+
+Riley answered three questions in a typed chat with Claude. These add to the
+Dec 9 decisions above. Still plan only.
+
+15. **What goes wrong most.** Coming back to a project without knowing where he
+    left off, and losing ideas when away from his computers. Both "happen all
+    the time". Drifting into another task happens too but bothers him less.
+16. **Resume card.** Made wherever he stops, with or without a wrap-up. It
+    works out what he or the AI did and flags work left unfinished. Concise but
+    complete, short, structured, easy to scan. He can then talk back and forth
+    with Cassini about the project. Each "unfinished" flag shows its evidence
+    (for example "edited, never tested"); Claude suggested this and he approved.
+17. **Idea capture by voice.** Ideas hit while driving, out and about, and in
+    bed or the shower. By default Cassini saves the idea and leaves him alone.
+    It talks it through only when he explicitly asks, or when it is **very**
+    sure he wants to. After a talk it saves a short summary plus his original
+    words. It attaches the idea to the matching project; if unsure which, the
+    idea goes to an inbox instead of being guessed.
+18. **Project priority.** 1 Cassini, 2 OpenHands, 3 the *arr stack, 4 the
+    status page, 5 the tycoon game. Only the tycoon game is one he would be fine
+    never finishing.
+19. **Purpose.** For his own benefit and maybe a few very close friends and his
+    partner, not a career. The point is to make day-to-day life more
+    streamlined and fitted to him and to help with the autism and ADHD he is
+    pretty sure he has: a Jarvis, limited to what can practically be done well.
+
+### Depends on something not built yet
+
+Hands-free capture (17) needs the wake word. The Dec 1 decision still stands:
+tap to talk first, and always-listening "Cassini" / "Hey Cassini" only once it
+is very reliable (`../plan/cassini-plan.md` item 14). Nothing on Dec 13 changed
+that.
