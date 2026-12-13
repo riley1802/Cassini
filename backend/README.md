@@ -29,3 +29,18 @@ nix-shell backend/hub/shell.nix --run 'cd backend/hub && python3 -m pytest -q'
 GitHub runs them on every push that touches `backend/`
 (`.github/workflows/backend.yml`). Until Nix-forge pins this repo, its
 pre-deploy check runs the tests of its own copy, not these.
+
+### Speed check
+
+`hub/tests/test_speed.py` measures the hub round trips behind the app's
+200 ms target (build plan item 1.4): connect-to-`ready`, a PIN sign-in, a
+resume, and a ping, against the real hub on loopback. Run it with `-s` to
+see the numbers:
+
+```
+nix-shell backend/hub/shell.nix --run 'cd backend/hub && python3 -m pytest tests/test_speed.py -s -q'
+```
+
+Its asserts are deliberately loose (best of many runs, loopback only):
+they catch a real regression in the hub's connect path, not timing noise
+or the network round trips over Tailscale.
