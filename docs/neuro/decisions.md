@@ -158,4 +158,14 @@ Dec 9 decisions above. Still plan only.
     3. Then the hands-free wake word.
     4. The resume card (16) comes after the wake word.
 
-    The test is not started. Pass marks for it are not decided: ask Riley.
+    The test is not started. Pass marks: item 23.
+23. **Wake word test pass marks.** Over 16 hours of listening:
+
+    | Measure | Must meet | Also try for |
+    |---|---|---|
+    | False wake-ups | 1 or 2 a day (about one per 10 hours) | |
+    | Missed calls | at most 1 in 20 | about 1 in 35 |
+    | Extra battery | about 5%; about 10% only if 5% is proven not possible | |
+
+    - Test on his Fold, both in the car and in a quiet room.
+    - Riley decides when 5% is ruled out, after seeing the measured numbers.
