@@ -16,6 +16,16 @@ else in this repo, including the plan.
 - Don't change something he decided (look, names, protocol, sign-in rules)
   unless he asks.
 
+## What this project must stay
+
+Riley, Dec 13 2026: "the goal is to help, not cause anxiety."
+
+- **Foundation first.** Build something solid before building out on it.
+- **Transparent.** He can see what Cassini is doing, why, and what was changed.
+- **Organized.** Everything has one obvious place.
+- **Not overwhelming.** If a piece adds noise, chores or worry, say so and
+  propose a smaller version.
+
 ## Git and GitHub
 
 - Never push to `main`. Work on a new branch per piece and open a pull

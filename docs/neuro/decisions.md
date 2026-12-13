@@ -111,3 +111,42 @@ his rambles for him to approve later. He said he liked this concept.
 ## Not decided (so do not build on it)
 
 See picks 12 to 17 in `../build-plan/open-picks.md`.
+
+## Dec 13 2026
+
+Riley answered three questions in a typed chat with Claude. These add to the
+Dec 9 decisions above. Still plan only.
+
+15. **What goes wrong most.** Coming back to a project without knowing where he
+    left off, and losing ideas when away from his computers. Both "happen all
+    the time". Drifting into another task happens too but bothers him less.
+16. **Resume card.** Made wherever he stops, with or without a wrap-up. It
+    works out what he or the AI did and flags work left unfinished. Concise but
+    complete, short, structured, easy to scan. He can then talk back and forth
+    with Cassini about the project. Each "unfinished" flag shows its evidence
+    (for example "edited, never tested"); Claude suggested this and he approved.
+17. **Idea capture by voice.** Ideas hit while driving, out and about, and in
+    bed or the shower. By default Cassini saves the idea and leaves him alone.
+    It talks it through only when he explicitly asks, or when it is **very**
+    sure he wants to. After a talk it saves a short summary plus his original
+    words. It attaches the idea to the matching project; if unsure which, the
+    idea goes to an inbox instead of being guessed.
+18. **Project priority.** 1 Cassini, 2 OpenHands, 3 the *arr stack, 4 the
+    status page, 5 the tycoon game. Only the tycoon game is one he would be fine
+    never finishing.
+19. **Purpose.** For his own benefit and maybe a few very close friends and his
+    partner, not a career. The point is to make day-to-day life more
+    streamlined and fitted to him and to help with the autism and ADHD he is
+    pretty sure he has: a Jarvis, limited to what can practically be done well.
+
+20. **Wake word moved up.** Hands-free capture (17) needs it, so the whole
+    wake word part of Cassini is now more important and moves earlier. A strong
+    foundation still comes first. This changes the priority of the Dec 1 "later
+    goal" (`../plan/cassini-plan.md` item 14). The reliability bar there has not
+    changed. The exact place in the build order is **not decided**: ask Riley.
+21. **How the project should feel.** His words: "The wake word is now more
+    important as well, that whole part of Cassini needs to be moved up but I
+    still want to make sure I have a strong foundation of Cassini to build out
+    on, I really want this project to stay very transparent and solid and
+    organized and I just dont want to feel overwhelmed by Cassini, the goal is
+    to help, not cause anxiety".

@@ -14,7 +14,7 @@ Postgres and Android app. See `decisions.md` for what he chose.
 
 | File | What it holds |
 |---|---|
-| [decisions.md](decisions.md) | Riley's decisions of Dec 9 2026, dated, with his words where they exist. **Read first.** |
+| [decisions.md](decisions.md) | Riley's decisions of Dec 9 and 13 2026, dated, with his words where they exist. **Read first.** |
 | [rollout.md](rollout.md) | The 30-day rollout, rebuilt around those decisions: small bounded chunks, each with a check |
 | [architecture.md](architecture.md) | How the pieces plug into the hub, Postgres, ActivityWatch and the apps |
 | [communication-profile.md](communication-profile.md) | The system-prompt block for the local models, plus the CLAUDE.md section |
