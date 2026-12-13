@@ -71,3 +71,37 @@ before.
 ## 11. Profiles for other people
 A parked idea (Dec 1): "This is just a concept. I don't actually know if I
 want to do this." Don't build. The hub stays single-user.
+
+## 12. How prompts reach the phone while the app is closed (blocks neuro rollout chunk 9)
+Riley chose the Cassini app instead of ntfy (Dec 9 2026). But the app only
+holds a hub connection while it is open, and the sign-in resume token is
+memory-only. Open: how a prompt gets to a closed app.
+- A: a persistent foreground connection (an always-on notification in the
+  shade; the app stays connected over Tailscale).
+- B: phone alarms only (the app schedules its own local alarms from rules the
+  hub sends ahead of time; no live push).
+- C: a separate small push app or service just for waking the app.
+Either way the app needs a notification-only token that can't read anything
+else. Nothing decided; see `docs/neuro/architecture.md`.
+
+## 13. Which model writes the 2-hourly guesses, and how it shares Minty (blocks neuro rollout chunk 19)
+Same Minty sharing problem as pick 2: PolyStrata loads one model at a time
+and the overnight agent holds it at night. Open: which model writes the quiet
+labelled guesses, and whether they wait, swap or are skipped at night.
+
+## 14. Which SwitchBot hub (blocks the later room-sensing chunks)
+Hub 2, Hub 3 and Hub Mini Matter-enabled can act as Matter bridges. Open: which
+one, and whether to buy it at all yet. No cost beyond Riley's time and effort
+was his rule (Dec 9 2026). Pico W sensors come after.
+
+## 15. Backups
+Riley rejected Google Drive (Dec 9 2026) and said he doesn't know if he wants
+any backup option right now. Open: whether to back up at all, and where.
+
+## 16. How many changes at the end of the 21-day observation
+The plan says at most two. Riley said two may be a little overwhelming and
+that he may revisit it. Open until he has seen real results.
+
+## 17. Passkeys on the Compose desktop apps
+The Minty and Surface apps use a PIN only until this is decided. Open:
+whether to add passkeys, and how.
