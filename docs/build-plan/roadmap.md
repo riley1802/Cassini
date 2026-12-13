@@ -76,8 +76,10 @@ which first only if it matters.
   the reply. Always-listening with the "Cassini" / "Hey Cassini" wake word
   is a later goal, only once it's very reliable.
 - Dec 13: Riley moved the wake word up in priority, after a strong foundation.
-  Its new place in this order isn't decided; ask him. See
-  `../neuro/decisions.md` items 20 and 21.
+  Order (his pick): sections 1.1 to 1.3, then tap to talk, then the wake
+  word, then the resume card. An early wake word reliability test on the Fold
+  runs alongside the basics (not started). See `../neuro/decisions.md`
+  items 20 to 22.
 - Waits: nothing in the plan is open for tap to talk itself, but check
   pick 6 (how the agent tests on a real device) before claiming it works.
 
