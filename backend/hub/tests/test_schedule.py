@@ -59,6 +59,16 @@ def test_parse_config():
             parse_config(bad)
 
 
+def test_parse_config_rejects_a_blank_on_calendar_spec():
+    # A blank spec would silently make a timer never fire; say so at startup.
+    for bad in ['[{"unit": "x", "on_calendar": ""}]', '[{"unit": "x", "on_calendar": "  "}]']:
+        with pytest.raises(TimerConfigError):
+            parse_config(bad)
+    # A list with a blank entry is as bad as a blank string.
+    with pytest.raises(TimerConfigError):
+        parse_config('[{"unit": "x", "on_calendar": ["Mon 09:00", ""]}]')
+
+
 async def test_timers_window_and_failures():
     calls = []
 
