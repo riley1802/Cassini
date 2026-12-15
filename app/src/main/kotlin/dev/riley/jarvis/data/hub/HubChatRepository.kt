@@ -7,6 +7,7 @@ import dev.riley.jarvis.data.Channel
 import dev.riley.jarvis.data.ChatMessage
 import dev.riley.jarvis.data.ChatMode
 import dev.riley.jarvis.data.ChatRepository
+import dev.riley.jarvis.data.ReplyStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +42,8 @@ class HubChatRepository(
     private val sendChat: (HubOut.ChatSend) -> Unit,
     private val chatIds: ChatIdStore,
     scope: CoroutineScope,
+    /** Milliseconds, for the stages' timings; tests pass their own clock. */
+    private val now: () -> Long = System::currentTimeMillis,
 ) : ChatRepository {
     constructor(hub: HubClient, chatIds: ChatIdStore, scope: CoroutineScope) :
         this(hub.frames, hub::sendChat, chatIds, scope)
@@ -117,18 +120,29 @@ class HubChatRepository(
             }
             is HubIn.FlintStage -> {
                 val channel = channelOf[frame.messageId] ?: return
-                if (frame.stage == "writing") return
-                upsertReply(frame.messageId, channel) { it.copy(text = stageLabel(frame.stage, frame.position), pending = true) }
+                val t = now()
+                if (frame.stage == "writing") {
+                    upsertReply(frame.messageId, channel) { it.copy(steps = closeSteps(it.steps, t)) }
+                    return
+                }
+                val label = stageLabel(frame.stage, frame.position)
+                upsertReply(frame.messageId, channel) {
+                    it.copy(text = label, pending = true, steps = closeSteps(it.steps, t) + ReplyStep(label, t))
+                }
             }
             is HubIn.ChatDelta -> {
                 val channel = channelOf[frame.messageId] ?: return
                 upsertReply(frame.messageId, channel) {
-                    it.copy(text = if (it.pending) frame.text else it.text + frame.text, pending = false)
+                    it.copy(
+                        text = if (it.pending) frame.text else it.text + frame.text,
+                        pending = false,
+                        steps = closeSteps(it.steps, now()),
+                    )
                 }
             }
             is HubIn.ChatReply -> {
                 val channel = channelOf[frame.replyTo] ?: return
-                upsertReply(frame.replyTo, channel) { it.copy(text = frame.text, pending = false) }
+                upsertReply(frame.replyTo, channel) { it.copy(text = frame.text, pending = false, steps = closeSteps(it.steps, now())) }
             }
             is HubIn.ChatError -> {
                 val channel = frame.messageId?.let { channelOf[it] }
@@ -136,7 +150,7 @@ class HubChatRepository(
                     ?: return
                 val mid = frame.messageId
                 if (mid != null && replyFor.containsKey(mid)) {
-                    upsertReply(mid, channel) { it.copy(text = frame.text, pending = false) }
+                    upsertReply(mid, channel) { it.copy(text = frame.text, pending = false, steps = closeSteps(it.steps, now())) }
                 } else {
                     note(channel, frame.text)
                 }
@@ -161,6 +175,12 @@ class HubChatRepository(
     private fun add(message: ChatMessage) = state.update { it + message }
 
     companion object {
+        /** Ends the stage still running, if any, at [t]. */
+        fun closeSteps(steps: List<ReplyStep>, t: Long): List<ReplyStep> {
+            val last = steps.lastOrNull() ?: return steps
+            return if (last.endedAt != null) steps else steps.dropLast(1) + last.copy(endedAt = t)
+        }
+
         /** Each stage as PROTOCOL.md says to show it. */
         fun stageLabel(stage: String, position: Int?): String = when (stage) {
             "queued" -> if (position == null || position <= 1) "Queued, you're next" else "Queued, ${position - 1} ahead of you"

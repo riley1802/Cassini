@@ -46,6 +46,11 @@ import androidx.compose.ui.unit.dp
 import dev.riley.jarvis.data.Attachment
 import dev.riley.jarvis.data.Author
 import dev.riley.jarvis.data.ChatMessage
+import dev.riley.jarvis.data.ReplySteps
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import dev.riley.jarvis.data.VoiceState
 import dev.riley.jarvis.ui.components.JarvisIconButton
 import dev.riley.jarvis.ui.components.ButtonStyle
@@ -153,7 +158,10 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
         if (message.attachments.isNotEmpty()) {
             BubbleAttachments(message.attachments, Modifier.padding(bottom = 4.dp).testTag("bubbleAttachments"))
         }
-        if (message.text.isNotEmpty()) Row(
+        if (!mine && message.pending && message.steps.isNotEmpty()) {
+            // Waiting: one line with the stage the hub reported and how long it has run.
+            LiveStatus(message)
+        } else if (message.text.isNotEmpty()) Row(
             Modifier
                 .widthIn(max = 300.dp)
                 .clip(JarvisShapes.bubble)
@@ -181,8 +189,37 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
                 modifier = if (message.pending) Modifier.testTag("bubblePending") else Modifier,
             )
         }
+        if (!mine && !message.pending) {
+            // Answered: how long each stage took, faded, under the answer.
+            ReplySteps.summary(message.steps)?.let {
+                Text(
+                    it,
+                    style = JarvisTheme.type.caption,
+                    color = c.textTertiary,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp).testTag("replySteps"),
+                )
+            }
+        }
         }
     }
+}
+
+/** The stage a reply is in and how long it has run, counting up each second until the answer starts. */
+@Composable
+private fun LiveStatus(message: ChatMessage) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(message.steps.size) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    Text(
+        ReplySteps.live(message.steps, now) ?: message.text,
+        style = JarvisTheme.type.caption,
+        color = JarvisTheme.colors.textSecondary,
+        modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp).testTag("bubblePending"),
+    )
 }
 
 /**
