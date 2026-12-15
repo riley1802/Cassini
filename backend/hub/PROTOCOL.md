@@ -71,6 +71,20 @@ is `nixos.taile9f484.ts.net`, and Google checks it against
 `flint` is one of `ready`, `asleep`, `loading`, `busy`, `unreachable`,
 `not_configured`, `unknown`. It changes later as `flint.state` events.
 
+## Models on Minty (Dec 15 2026)
+
+The models run under PolyStrata on Minty (port 8090), which holds one model
+at a time. The hub's `JARVIS_MODE_MODELS` names a model for each chat mode;
+Riley's picks: **Auto** and **Fast** Qwen3.6 (prose), **Smart** Qwen4,
+**Flint** Flint. A mode with a model is answered by the hub on Minty, so its
+`route` is `flint`: the name now means "the hub's model on Minty", whichever
+model that is (the `model` field says which). A mode left out keeps its old
+way: the phone for Fast and Smart, the router for Auto.
+
+`loading` is real here too: the hub reads PolyStrata's `/v1/status`, and a
+mode whose model is not the loaded one shows Loading model while PolyStrata
+switches. An answer with no text is sent as `chat.error`.
+
 ## App to hub
 
 | type | fields | meaning |
@@ -105,11 +119,11 @@ connection) is safe: the hub answers the same `chat.ack` with
 
 | type | fields | meaning |
 |---|---|---|
-| `chat.ack` | `client_id`, `chat_id`, `message_id`, `route` (`phone`/`flint`), `model` (`fast`/`smart`/null), `route_by` (`router`/`riley`) | stored, and where it goes. `route: phone` means: answer it on the phone with `model`, then send `phone.reply` |
+| `chat.ack` | `client_id`, `chat_id`, `message_id`, `route` (`phone`/`flint`), `model` (`fast`/`smart` for the phone; for `flint`, the model on Minty, e.g. `qwen3.6-35b-a3b-ud-q3_k_m`, or null), `route_by` (`router`/`riley`) | stored, and where it goes. `route: phone` means: answer it on the phone with `model`, then send `phone.reply` |
 | `chat.message` | as `chat.ack` plus `text` | another device sent a message |
-| `flint.stage` | `message_id`, `stage`, (`position` when queued) | see below |
+| `flint.stage` | `message_id`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |
 | `chat.delta` | `message_id`, `text` | the next piece of Flint's answer |
-| `chat.reply` | `chat_id`, `reply_to`, `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`), `text` | a finished answer, to every connected device |
+| `chat.reply` | `chat_id`, `reply_to`, `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`), `text`, `model` (the model on Minty that wrote it, when the mode names one) | a finished answer, to every connected device |
 | `chat.mode` | `chat_id`, `mode` | a chat's switch changed |
 | `flint.state` | `state` | Flint's state changed |
 | `chat.error` | `text`, and `client_id` or `message_id`, `chat_id` | something went wrong; `text` is written to be shown to Riley as is |

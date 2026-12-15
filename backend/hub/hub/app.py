@@ -46,6 +46,12 @@ class Settings:
         # Which phone model answers when Auto's router picks the phone.
         self.auto_phone_model = env.get("JARVIS_AUTO_PHONE_MODEL", "fast")
         self.flint_watch_every = float(env.get("JARVIS_FLINT_WATCH_EVERY", "5"))
+        # Which model on Minty answers each chat mode, as "mode=model,..."
+        # (Riley's picks, Dec 15 2026: Auto and Fast Qwen3.6, Smart Qwen4,
+        # Flint Flint). A mode named here is answered by the hub on Minty
+        # (route "flint"); a mode left out keeps its old way (the phone, or
+        # the router for Auto).
+        self.mode_models = parse_mode_models(env.get("JARVIS_MODE_MODELS", ""))
         # Passkeys: the relying party (the desktop's tailnet name) and the
         # SHA-256 of each signing certificate the app may be signed with.
         # Either one empty: passkeys are off and only the PIN works.
@@ -123,6 +129,8 @@ class Hub:
 
     async def route(self, text, mode):
         """(route, model, route_by, router_result) for one of Riley's messages."""
+        if mode in self.s.mode_models:
+            return "flint", None, "riley", None
         if mode == "fast":
             return "phone", "fast", "riley", None
         if mode == "smart":
@@ -401,11 +409,12 @@ class Hub:
         mid = await self.store.add_message(chat_id, "riley", text, client_id=client_id,
                                            route=route, route_model=model, route_by=route_by,
                                            router=result)
-        ack = _ack(client_id, chat_id, mid, route, model, route_by)
+        on_minty = self.s.mode_models.get(mode) if route == "flint" else None
+        ack = _ack(client_id, chat_id, mid, route, model or on_minty, route_by)
         await ws.send_json(ack)
         await self.broadcast_except(ws, {**ack, "type": "chat.message", "text": text})
         if route == "flint":
-            self._spawn(self.ask_flint(chat_id, mid))
+            self._spawn(self.ask_flint(chat_id, mid, on_minty))
 
     async def broadcast_except(self, ws, event):
         for other in list(self.clients):
@@ -415,7 +424,7 @@ class Hub:
                 except Exception:  # noqa: BLE001
                     self.clients.discard(other)
 
-    async def ask_flint(self, chat_id, mid):
+    async def ask_flint(self, chat_id, mid, model=None):
         history = await self.store.history(chat_id, before=mid)
         messages = [
             {"role": "user" if author == "riley" else "assistant", "content": text}
@@ -427,17 +436,22 @@ class Hub:
                 event = {"type": "chat.delta", "message_id": str(mid), **fields}
             else:
                 event = {"type": "flint.stage", "message_id": str(mid), "stage": stage, **fields}
+                if model:
+                    event["model"] = model
             await self.broadcast(event)
 
         try:
-            answer = await self.flint.ask(messages, emit, priority=CHAT)
+            answer = await self.flint.ask(messages, emit, priority=CHAT, model=model)
         except FlintError as e:
             await self.broadcast({"type": "chat.error", "message_id": str(mid),
                                   "chat_id": str(chat_id), "text": str(e)})
             return
         rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid)
-        await self.broadcast({"type": "chat.reply", "chat_id": str(chat_id), "reply_to": str(mid),
-                              "message_id": str(rid), "author": "flint", "text": answer})
+        reply = {"type": "chat.reply", "chat_id": str(chat_id), "reply_to": str(mid),
+                 "message_id": str(rid), "author": "flint", "text": answer}
+        if model:
+            reply["model"] = model
+        await self.broadcast(reply)
 
     async def phone_reply(self, msg):
         model = msg.get("model")
@@ -461,6 +475,21 @@ class Hub:
 
 class BadRequest(Exception):
     pass
+
+
+def parse_mode_models(value):
+    """"auto=qwen3.6-x,smart=qwen4-y" -> {"auto": "qwen3.6-x", "smart": "qwen4-y"}."""
+    out = {}
+    for part in value.replace(";", ",").split(","):
+        mode, sep, model = part.partition("=")
+        mode, model = mode.strip(), model.strip()
+        if not part.strip():
+            continue
+        if not sep or mode not in db.MODES or not model:
+            raise ValueError(f"JARVIS_MODE_MODELS: '{part.strip()}' is not mode=model "
+                             f"(modes: {', '.join(db.MODES)})")
+        out[mode] = model
+    return out
 
 
 class RouteError(Exception):
