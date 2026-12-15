@@ -3,6 +3,7 @@ real hub, each a real server on 127.0.0.1, so the WebSocket, the HTTP
 streaming and the SQL are all exercised as they run on the desktop."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -79,8 +80,18 @@ class FakeFlint:
         self.hold = None  # an asyncio.Event a chat waits on, to keep Flint busy
         self.requests = []
         self.key = "test-key"
+        # PolyStrata (Dec 15 2026): /v1/status, one model loaded at a time,
+        # and a request naming another model loads it first.
+        self.polystrata = False
+        self.loaded = None  # the loaded model's name, None: nothing loaded
         app = FastAPI()
         self.app = app
+
+        @app.get("/v1/status")
+        async def status():
+            if not self.polystrata:
+                return JSONResponse({"detail": "Not Found"}, 404)
+            return {"model": self.loaded or "", "loaded": self.loaded is not None}
 
         @app.get("/health")
         async def health():
@@ -104,6 +115,9 @@ class FakeFlint:
             self.requests.append(body)
 
             async def stream():
+                if self.polystrata and body.get("model") != self.loaded:
+                    await asyncio.sleep(self.load_seconds)
+                    self.loaded = body.get("model")
                 if self.state in ("asleep", "loading"):
                     self.state = "loading"
                     await asyncio.sleep(self.load_seconds)
@@ -153,7 +167,25 @@ async def serve(app, port):
 @pytest.fixture
 async def stack(dsn):
     """Starts fake Flint, fake router and the hub. Yields a namespace."""
+    async with _stack(dsn) as s:
+        yield s
+
+
+# Riley's mapping (Dec 15 2026), with test names.
+MODE_MODELS = "auto=qwen3.6-test,fast=qwen3.6-test,smart=qwen4-test,flint=flint-test"
+
+
+@pytest.fixture
+async def poly_stack(dsn):
+    """The same with a fake PolyStrata and Riley's mode-to-model map."""
+    async with _stack(dsn, {"JARVIS_MODE_MODELS": MODE_MODELS}, polystrata=True) as s:
+        yield s
+
+
+@contextlib.asynccontextmanager
+async def _stack(dsn, extra_env=None, polystrata=False):
     flint = FakeFlint()
+    flint.polystrata = polystrata
     router_calls = []
     flint_port, router_port, hub_port = free_port(), free_port(), free_port()
     key_dir = Path(tempfile.mkdtemp())
@@ -167,6 +199,7 @@ async def stack(dsn):
         "JARVIS_FLINT_WATCH_EVERY": "0.2",
         "JARVIS_RP_ID": TEST_RP_ID,
         "JARVIS_APP_CERTS": TEST_CERT,
+        **(extra_env or {}),
     })
     servers = []
     servers.append(await serve(flint.app, flint_port))

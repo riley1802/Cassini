@@ -1,20 +1,25 @@
-"""Flint on Minty: one line of work at a time, with stages the hub observes.
+"""The models on Minty: one line of work at a time, with stages the hub observes.
 
-Plan items 10 and 17. Flint runs under llama-server on Minty and unloads
-itself after 20 idle minutes (--sleep-idle-seconds), so the hub never starts
-or stops it; it only asks. Every stage below is lit by something the hub
+Plan items 10 and 17. Since Dec 15 2026 the models run under PolyStrata on
+Minty (port 8090), which holds one model at a time and loads the one a
+request names (switch_on_request); each chat mode names its model
+(JARVIS_MODE_MODELS, Riley's mapping). A plain llama-server still works: the
+hub falls back to /props when there is no /v1/status. The hub never starts or
+stops a model; it only asks. Every stage below is lit by something the hub
 actually saw, never by a timer or a guess:
 
   queued     another job is using Flint; position 1 is "you're next"
   starting   the hub is asking Minty for Flint
-  server_up  llama-server answered GET /health (503 or 200)
-  loading    llama-server said the model is asleep or still loading
+  server_up  the server answered GET /health (503 or 200)
+  loading    the model asked for is not the one loaded (PolyStrata's
+             /v1/status), or llama-server said it is asleep or loading
   ready      the first piece of the answer arrived
   thinking   Flint is reasoning (its reasoning text is not passed on)
   writing    Flint is writing the answer
 
-GET /health and GET /props don't wake Flint or reset its idle timer
-(llama-server README, "Sleeping on Idle"), so polling them is free.
+GET /health, GET /v1/status and GET /props don't load a model or reset an
+idle timer, so polling them is free. An empty answer is an error: PolyStrata
+can end a failed request with HTTP 200 and no text.
 
 Jobs are served one at a time, chats before background work; a background
 job that is already running finishes first. No max_tokens is sent: Flint's
@@ -62,8 +67,20 @@ class Flint:
             for fn in self._listeners:
                 await fn(state)
 
+    async def _status(self):
+        """PolyStrata's /v1/status as a dict, or None (llama-server has none)."""
+        try:
+            r = await self.http.get(f"{self.base}/v1/status", headers=self.headers, timeout=2.0)
+            if r.status_code == 200:
+                st = r.json()
+                if isinstance(st, dict) and "loaded" in st:
+                    return st
+        except (httpx.HTTPError, ValueError):
+            pass
+        return None
+
     async def probe(self):
-        """Flint's state from /health and /props, without waking it."""
+        """The model server's state, without loading anything."""
         if not self.base:
             return "not_configured"
         try:
@@ -74,6 +91,11 @@ class Flint:
             return "loading"
         if r.status_code != 200:
             return "unreachable"
+        st = await self._status()
+        if st is not None:
+            if not st.get("loaded"):
+                return "asleep"
+            return "busy" if self._busy else "ready"
         try:
             p = await self.http.get(f"{self.base}/props", headers=self.headers, timeout=2.0)
             if p.status_code == 200 and p.json().get("is_sleeping"):
@@ -94,11 +116,12 @@ class Flint:
         if self._worker is None:
             self._worker = asyncio.create_task(self._run())
 
-    async def ask(self, messages, emit, priority=CHAT):
+    async def ask(self, messages, emit, priority=CHAT, model=None):
         """Queues a chat; emit(stage, **fields) is called for every stage
-        and every piece of text. Returns Flint's answer."""
+        and every piece of text. model: the model to ask (a PolyStrata
+        name); None asks the server's first model. Returns the answer."""
         fut = asyncio.get_running_loop().create_future()
-        job = {"messages": messages, "emit": emit, "future": fut, "priority": priority}
+        job = {"messages": messages, "emit": emit, "future": fut, "priority": priority, "model": model}
         self._queue.append((priority, next(self._seq), job))
         self._queue.sort(key=lambda j: j[:2])
         await self._announce_queue()
@@ -121,7 +144,7 @@ class Flint:
             self._busy = job
             await self._announce_queue()
             try:
-                text = await self._answer(job["messages"], job["emit"])
+                text = await self._answer(job["messages"], job["emit"], job.get("model"))
                 job["future"].set_result(text)
             except Exception as e:  # noqa: BLE001 - every failure goes back to the asker
                 if not job["future"].done():
@@ -159,10 +182,15 @@ class Flint:
             self.model = r.json()["data"][0]["id"]
         return self.model
 
-    async def _answer(self, messages, emit):
+    async def _answer(self, messages, emit, model=None):
         health = await self._wait_for_server(emit)
+        model = model or await self._model_id()
         asleep = health == 503
-        if not asleep:
+        st = None if asleep else await self._status()
+        if st is not None:
+            # PolyStrata: it loads the named model if another one (or none) is in.
+            asleep = not st.get("loaded") or st.get("model") != model
+        elif not asleep:
             try:
                 p = await self.http.get(f"{self.base}/props", headers=self.headers, timeout=2.0)
                 asleep = p.status_code == 200 and bool(p.json().get("is_sleeping"))
@@ -172,7 +200,7 @@ class Flint:
             await emit("loading")
             await self._set_state("loading")
 
-        body = {"model": await self._model_id(), "messages": messages, "stream": True}
+        body = {"model": model, "messages": messages, "stream": True}
         phase = None
         answer = []
         async with self.http.stream(
@@ -208,4 +236,7 @@ class Flint:
                         answer.append(text)
                         await emit("delta", text=text)
         await self._set_state("ready")
-        return "".join(answer).strip()
+        text = "".join(answer).strip()
+        if not text:
+            raise FlintError(f"{model} on Minty gave an empty answer. Try again, or another mode.")
+        return text
