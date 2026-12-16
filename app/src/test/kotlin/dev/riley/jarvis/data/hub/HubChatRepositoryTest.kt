@@ -3,6 +3,7 @@ package dev.riley.jarvis.data.hub
 import dev.riley.jarvis.data.Author
 import dev.riley.jarvis.data.Channel
 import dev.riley.jarvis.data.ChatMode
+import dev.riley.jarvis.data.ReplySteps
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -84,5 +85,33 @@ class HubChatRepositoryTest {
     fun queuedSaysHowManyAreAhead() {
         assertEquals("Queued, you're next", HubChatRepository.stageLabel("queued", 1))
         assertEquals("Queued, 2 ahead of you", HubChatRepository.stageLabel("queued", 3))
+    }
+
+    @Test
+    fun eachStageIsTimedForTheStatusLine() = runTest(UnconfinedTestDispatcher()) {
+        var clock = 1_000L
+        val repo = HubChatRepository(frames, { sent += it }, ids, backgroundScope, now = { clock })
+        repo.send(Channel.EVERYTHING_ID, "hello")
+        frames.emit(ack(sent.single()))
+
+        frames.emit(HubIn.FlintStage("m1", "starting", null))
+        clock += 2
+        frames.emit(HubIn.FlintStage("m1", "loading", null))
+        clock += 4_100
+        // Waiting: the line shows the stage still running and its time so far.
+        assertEquals("Loading model 4 s", ReplySteps.live(repo.messages.value.last().steps, clock))
+
+        clock += 11_100
+        frames.emit(HubIn.FlintStage("m1", "thinking", null))
+        clock += 2_800
+        frames.emit(HubIn.FlintStage("m1", "writing", null))
+        clock += 250
+        frames.emit(HubIn.ChatDelta("m1", "Hello!"))
+
+        val reply = repo.messages.value.last()
+        assertFalse(reply.pending)
+        assertTrue(reply.steps.all { it.endedAt != null })
+        // Answered: only the stages that took half a second or more.
+        assertEquals("Loading model 15 s · Thinking 3 s", ReplySteps.summary(reply.steps))
     }
 }

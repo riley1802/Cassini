@@ -15,7 +15,33 @@ data class ChatMessage(
     val attachments: List<Attachment> = emptyList(),
     /** A reply still on its way: [text] is Flint's stage ("Loading model") until the answer starts. */
     val pending: Boolean = false,
+    /** The stages this reply went through, with times, for the status line above and under it. */
+    val steps: List<ReplyStep> = emptyList(),
 )
+
+/** One stage of a reply ("Loading model"), from when the hub reported it to when the next began. */
+data class ReplyStep(val label: String, val startedAt: Long, val endedAt: Long? = null)
+
+/** The status line's words, kept out of the UI so tests can check them. */
+object ReplySteps {
+    /** While waiting: the current stage and how long it has run, "Loading model 4 s". */
+    fun live(steps: List<ReplyStep>, now: Long): String? {
+        val step = steps.lastOrNull() ?: return null
+        return "${step.label} ${seconds((step.endedAt ?: now) - step.startedAt)}"
+    }
+
+    /**
+     * Once answered: each stage that took at least half a second, "Loading model 15 s · Thinking 3 s".
+     * Null when every stage was quicker than that, so a fast answer gets no line.
+     */
+    fun summary(steps: List<ReplyStep>): String? = steps
+        .filter { it.endedAt != null && it.endedAt - it.startedAt >= 500 }
+        .joinToString(" · ") { "${it.label} ${seconds(it.endedAt!! - it.startedAt)}" }
+        .ifEmpty { null }
+
+    /** Whole seconds, rounded, never below 1 s once shown. */
+    fun seconds(ms: Long): String = "${maxOf(1L, (ms + 500) / 1000)} s"
+}
 
 /** The per-chat switch: let the router pick, or send to one model. */
 enum class ChatMode(val wire: String, val label: String) {
