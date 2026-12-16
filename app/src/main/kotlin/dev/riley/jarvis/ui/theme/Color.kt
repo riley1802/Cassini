@@ -95,19 +95,20 @@ data class JarvisAccent(
 object Accents {
     val Blue = JarvisAccent("Blue", main = Color(0xFF60A5FA), edge = Color(0xFF3B82F6), text = Color(0xFF60A5FA), onAccent = Color(0xFFFFFFFF))
     /**
-     * Riley's pick (Dec 1): the purple-to-gold of a welded titanium exhaust. Text uses the mid tone
-     * (4.5:1 on the panel grey). The Add to chat edge starts at a lifted violet, because the deep
-     * purple is under 3:1 on steel. The switch thumb keeps the deep purple, which reads on silver.
+     * Riley's pick (Dec 1): purple to a welded-titanium tint. The gold end became rose on Dec 16
+     * (no orange). Text uses the mid tone (4.5:1 on the panel grey). The Add to chat edge starts at a
+     * lifted violet, because the deep purple is under 3:1 on steel. The switch thumb keeps the deep
+     * purple, which reads on silver.
      */
     val Titanium = JarvisAccent(
         "Heat-tinted titanium",
         main = Color(0xFFA4808E),
-        edge = Color(0xFFD9A54B),
+        edge = Color(0xFFE58BB5),
         text = Color(0xFFA4808E),
         onAccent = Color(0xFF09090B),
         onSilver = Color(0xFF6E5BD0),
-        gradient = listOf(Color(0xFF6E5BD0), Color(0xFFD9A54B)),
-        edgeGradient = listOf(Color(0xFF8A7AE0), Color(0xFFD9A54B)),
+        gradient = listOf(Color(0xFF6E5BD0), Color(0xFFE58BB5)),
+        edgeGradient = listOf(Color(0xFF8A7AE0), Color(0xFFE58BB5)),
     )
     val Verdigris = JarvisAccent("Verdigris", main = Color(0xFF5FA896), edge = Color(0xFF4A8F7E), text = Color(0xFF5FA896), onAccent = Color(0xFF09090B))
     val Thermal = JarvisAccent("Thermal camera", main = Color(0xFFE8467C), edge = Color(0xFFD63A6E), text = Color(0xFFE8467C), onAccent = Color(0xFF09090B))
@@ -134,7 +135,7 @@ fun chromeColors(accent: JarvisAccent) = JarvisColors(
     assistantBubble = Color(0xFF1F1F23),
     link = accent.text,
     danger = Color(0xFFF87171),
-    statusNeedsInput = Color(0xFFFBBF24),
+    statusNeedsInput = Color(0xFF38BDF8),
     statusReady = Color(0xFF4ADE80),
     statusWorking = accent.main,
     statusWaiting = Color(0xFFA1A1AA),

@@ -62,11 +62,12 @@ each; "Schedule" is about 52 dp wide) and the voice pill (fits only as
 "Voice · 4:12", assuming a 360 dp wide cover). Needs a look on the real
 phone.
 
-## 10. Colours close to orange
-Riley picked the titanium accent, but its gradient ends in gold `#D9A54B`,
-and "needs input" is amber `#FBBF24`. Both are near orange, which he
-dislikes. To raise with him in the styling polish pass; don't change them
-before.
+## 10. Colours close to orange (decided Dec 16)
+Riley picked both replacements himself from three options each: the gold
+end of the titanium gradient `#D9A54B` became rose `#E58BB5`, and "needs
+input" amber `#FBBF24` became sky blue `#38BDF8`. He kept the accent mid
+tone `#A4808E` (the old purple-gold midpoint) as it was. Done in the styling
+pass; nothing left open here.
 
 ## 11. Profiles for other people
 A parked idea (Dec 1): "This is just a concept. I don't actually know if I

@@ -11,9 +11,10 @@ Riley's picks for how the app looks and behaves (Dec 1-2 2026).
 - Accent: heat-tinted titanium, one token in `ui/theme/Color.kt`.
 - Icon: Silver tile.
 - Add to chat: an edged button with a white plus.
-- No orange. Riley dislikes it. Two colours sit near it today and are due
-  for review in the styling pass: the amber "needs input" status colour
-  (#FBBF24) and the gold end of the titanium gradient (#D9A54B).
+- No orange. Riley dislikes it. The styling pass (Dec 16) replaced the two colours
+  that sat near it: the gold end of the titanium gradient is now rose
+  (#E58BB5, was #D9A54B) and the "needs input" status is now sky blue
+  (#38BDF8, was amber #FBBF24). The accent mid tone stays #A4808E.
 
 ## Behaviour
 
