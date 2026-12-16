@@ -15,8 +15,10 @@ and sends it nothing but their answers.
 
 import asyncio
 import contextlib
+import json
 import os
 import time
+import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +29,7 @@ from . import db
 from .auth import Auth, Challenge, Fail
 from .flint import CHAT, Flint, FlintError
 from .schedule import Timers, parse_config
+from .voice import Voice
 
 MAX_TEXT = 20000
 MAX_TITLE = 500
@@ -64,6 +67,11 @@ class Settings:
         # (hub/schedule.py). Empty: Schedule shows only what was added.
         self.schedule_timers = parse_config(env.get("JARVIS_SCHEDULE_TIMERS", ""))
         self.systemd_analyze = env.get("JARVIS_SYSTEMD_ANALYZE", "systemd-analyze")
+        # Speech-to-text (Nemotron) and the voice (Chatterbox). Both on the
+        # desktop. A voice turn still runs if either is down: the phone hears
+        # voice.error, and a down voice service does not drop the text reply.
+        self.stt_url = env.get("JARVIS_STT_URL", "http://127.0.0.1:8089")
+        self.tts_url = env.get("JARVIS_TTS_URL", "http://127.0.0.1:8092")
 
 
 class Conn:
@@ -87,6 +95,7 @@ class Hub:
         self.tasks = set()
         self.started = None
         self.timers = Timers(settings.schedule_timers, binary=settings.systemd_analyze)
+        self.voice = Voice(self)
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
@@ -108,6 +117,7 @@ class Hub:
         self.started = time.time()
 
     async def shutdown(self):
+        await self.voice.shutdown()
         for t in list(self.tasks):
             t.cancel()
         if self.store:
@@ -172,6 +182,7 @@ class Hub:
             elif kind == "auth.signout":
                 if conn.token:
                     await self.auth.end_session(conn.token)
+                self.voice.drop_token(conn.token)
                 conn.token = None
                 conn.signed_in = None
                 self.clients.discard(ws)
@@ -241,6 +252,14 @@ class Hub:
             await self.passkey_add(conn, msg)
         elif kind == "chat.send":
             await self.chat_send(ws, msg)
+        elif kind == "voice.start":
+            await self.voice.start(conn, msg)
+        elif kind == "voice.stop":
+            await self.voice.stop(conn, msg)
+        elif kind == "voice.clip":
+            await self.voice.clip(conn, msg)
+        elif kind == "voice.hush":
+            await self.voice.hush(conn)
         elif kind == "chat.mode":
             mode = msg.get("mode")
             if mode not in db.MODES:
@@ -380,7 +399,7 @@ class Hub:
             raise BadRequest("That item is gone.")
         await self.broadcast({"type": "schedule.deleted", "id": str(item_id)})
 
-    async def chat_send(self, ws, msg):
+    async def chat_send(self, ws, msg, from_voice=False):
         text = msg.get("text")
         client_id = msg.get("client_id")
         if not isinstance(text, str) or not text.strip():
@@ -414,6 +433,9 @@ class Hub:
         mid = await self.store.add_message(chat_id, "riley", text, client_id=client_id,
                                            route=route, route_model=model, route_by=route_by,
                                            router=result)
+        if from_voice:
+            # The reply to this message is spoken, sentence by sentence.
+            self.voice.arm(mid, client_id)
         on_minty = self.s.mode_models.get(mode) if route == "flint" else None
         ack = _ack(client_id, chat_id, mid, route, model or on_minty, route_by)
         await ws.send_json(ack)
@@ -435,10 +457,17 @@ class Hub:
             {"role": "user" if author == "riley" else "assistant", "content": text}
             for author, text in history
         ]
+        # The reply's id is chosen now so voice.say can name it while the
+        # text is still arriving. The row is written when the answer is done.
+        voice_client = self.voice.pop_armed(mid)
+        reply_id = uuid.uuid4() if voice_client else None
+        speech = self.voice.open_speech(reply_id, voice_client) if voice_client else None
 
         async def emit(stage, **fields):
             if stage == "delta":
                 event = {"type": "chat.delta", "message_id": str(mid), **fields}
+                if speech:
+                    speech.push(fields.get("text") or "")
             else:
                 event = {"type": "flint.stage", "message_id": str(mid), "stage": stage, **fields}
                 if model:
@@ -448,10 +477,14 @@ class Hub:
         try:
             answer = await self.flint.ask(messages, emit, priority=CHAT, model=model)
         except FlintError as e:
+            if speech:
+                speech.hush()
             await self.broadcast({"type": "chat.error", "message_id": str(mid),
                                   "chat_id": str(chat_id), "text": str(e)})
             return
-        rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid)
+        rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid, message_id=reply_id)
+        if speech:
+            speech.close()
         reply = {"type": "chat.reply", "chat_id": str(chat_id), "reply_to": str(mid),
                  "message_id": str(rid), "author": "flint", "text": answer}
         if model:
@@ -476,6 +509,11 @@ class Hub:
         await self.broadcast({"type": "chat.reply", "chat_id": str(asked["chat_id"]),
                               "reply_to": str(asked["id"]), "message_id": str(rid),
                               "author": f"phone-{model}", "text": text})
+        # The phone's answer arrives whole. Speak it one sentence at a time
+        # when the question was a voice turn.
+        voice_client = self.voice.pop_armed(asked["id"])
+        if voice_client:
+            self.voice.speak_whole(rid, text, voice_client)
 
 
 class BadRequest(Exception):
@@ -579,7 +617,21 @@ def create_app(settings=None):
         })
         try:
             while True:
-                msg = await ws.receive_json()
+                incoming = await ws.receive()
+                if incoming["type"] == "websocket.disconnect":
+                    break
+                if incoming.get("bytes") is not None:
+                    # Opus packets for the open voice turn. Anything else is ignored.
+                    await hub.voice.on_audio(conn, incoming["bytes"])
+                    continue
+                if incoming.get("text") is None:
+                    continue
+                try:
+                    msg = json.loads(incoming["text"])
+                except ValueError:
+                    with contextlib.suppress(Exception):
+                        await ws.close(code=1003)
+                    break
                 if not isinstance(msg, dict):
                     await ws.send_json({"type": "error", "text": "send a JSON object"})
                     continue
@@ -593,10 +645,8 @@ def create_app(settings=None):
                     await ws.send_json(error)
         except WebSocketDisconnect:
             pass
-        except ValueError:
-            with contextlib.suppress(Exception):
-                await ws.close(code=1003)
         finally:
+            hub.voice.drop_conn(conn)
             hub.clients.discard(ws)
             if conn.token:
                 with contextlib.suppress(Exception):

@@ -114,14 +114,20 @@ data class Computer(
     val isCloud: Boolean = false,
 )
 
-enum class VoicePhase { Listening, Thinking, Speaking }
+enum class VoicePhase { Idle, Listening, Thinking, Speaking }
 
 data class VoiceState(
     val active: Boolean = false,
     val muted: Boolean = false,
-    val phase: VoicePhase = VoicePhase.Listening,
-    /** When the call started, on the [monotonicMillis] clock; drives the call timer. */
+    val phase: VoicePhase = VoicePhase.Idle,
+    /** When the turn started, on the [monotonicMillis] clock; drives the call timer. */
     val startedAtMs: Long = 0L,
+    /** 0 to 1, how loud the mic is right now. The orb follows this while listening. */
+    val level: Float = 0f,
+    /** Live words from speech-to-text. They can change until the turn ends. */
+    val partial: String? = null,
+    /** He refused the microphone. One line stays up until a later tap is allowed. */
+    val micOff: Boolean = false,
 )
 
 /** A clock that only moves forward (unaffected by the user changing the time), in milliseconds. */

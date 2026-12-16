@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import java.util.concurrent.TimeUnit
 
 /** Whether the socket to the hub is up. */
@@ -91,6 +92,11 @@ class HubClient(
 
     /** Sends a frame if the socket is up; false when it isn't (nothing is queued). */
     fun send(out: HubOut): Boolean = synchronized(lock) { socket?.send(out.encode()) ?: false }
+
+    /** One Opus packet for the open voice turn. False when the socket is down. */
+    fun sendBytes(data: ByteArray): Boolean = synchronized(lock) {
+        socket?.send(data.toByteString()) ?: false
+    }
 
     /** Queues a message until the hub acks it, sending it now if signed in and online. */
     fun sendQueued(out: HubOut.Acked) = synchronized(lock) {

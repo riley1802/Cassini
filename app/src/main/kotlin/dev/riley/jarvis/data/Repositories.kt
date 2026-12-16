@@ -1,6 +1,8 @@
 package dev.riley.jarvis.data
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * The seams between UI and data. Each has a fake in-memory version today; the real Jarvis
@@ -70,7 +72,13 @@ interface SettingsRepository {
 
 interface VoiceController {
     val state: StateFlow<VoiceState>
+    /** Lines to show where chat errors show. The text is already written for Riley. */
+    val errors: Flow<String> get() = emptyFlow()
     fun start()
     fun end()
     fun toggleMute()
+    /** Tap the orb: start, stop, or cut off the voice and start again. */
+    fun onOrb() { start() }
+    /** The first tap was refused. The screen says how to allow the mic. */
+    fun micRefused() {}
 }

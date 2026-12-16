@@ -26,6 +26,19 @@ class HubChatRepositoryTest {
         HubIn.ChatAck(send.clientId, "chat-1", "m1", route, null, duplicate = false)
 
     @Test
+    fun aVoiceFinalIsHisMessageAndTheAckFindsIt() = runTest(UnconfinedTestDispatcher()) {
+        val repo = HubChatRepository(frames, { sent += it }, ids, backgroundScope)
+        frames.emit(HubIn.VoiceFinal("c-voice", "What time is it?"))
+        val mine = repo.messages.value.single()
+        assertEquals(Author.User, mine.author)
+        assertEquals("What time is it?", mine.text)
+        assertTrue(mine.spoken)
+        frames.emit(HubIn.ChatAck("c-voice", "chat-1", "m-voice", "flint", "flint-test", duplicate = false))
+        assertEquals("chat-1", ids.id)
+        assertEquals(1, repo.messages.value.size)
+    }
+
+    @Test
     fun aFlintAnswerShowsItsStagesThenStreams() = runTest(UnconfinedTestDispatcher()) {
         val repo = HubChatRepository(frames, { sent += it }, ids, backgroundScope)
         repo.setMode(ChatMode.Flint)
