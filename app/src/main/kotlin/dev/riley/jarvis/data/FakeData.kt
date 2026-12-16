@@ -127,7 +127,9 @@ class FakeSettingsRepository : SettingsRepository {
 
 /** Cycles through listening / thinking / speaking so the orb has something to show. */
 class FakeVoiceController(private val scope: CoroutineScope) : VoiceController {
-    private val mutable = MutableStateFlow(VoiceState(active = true, startedAtMs = monotonicMillis()))
+    private val mutable = MutableStateFlow(
+        VoiceState(active = true, phase = VoicePhase.Listening, startedAtMs = monotonicMillis()),
+    )
     override val state: StateFlow<VoiceState> = mutable.asStateFlow()
 
     init {

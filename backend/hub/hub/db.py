@@ -230,8 +230,9 @@ class Store:
         )
 
     async def add_message(self, chat_id, author, text, *, client_id=None, reply_to=None,
-                          route=None, route_model=None, route_by=None, router=None):
-        mid = uuid.uuid4()
+                          route=None, route_model=None, route_by=None, router=None,
+                          message_id=None):
+        mid = uuid.UUID(str(message_id)) if message_id else uuid.uuid4()
         await self.pool.execute(
             "INSERT INTO messages (id, chat_id, channel_id, author, reply_to, client_id, text,"
             " route, route_model, route_by, router)"

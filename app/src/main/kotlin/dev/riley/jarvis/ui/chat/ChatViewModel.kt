@@ -60,6 +60,12 @@ class ChatViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            voice.errors.collect { _error.value = it }
+        }
+    }
+
     private var cameraTarget: CameraTarget? = null
 
     fun selectChannel(id: Long) {
@@ -129,6 +135,8 @@ class ChatViewModel(
     }
 
     fun startVoice() = voice.start()
+    fun onOrb() = voice.onOrb()
+    fun micRefused() = voice.micRefused()
     fun endVoice() = voice.end()
     fun toggleMute() = voice.toggleMute()
 }

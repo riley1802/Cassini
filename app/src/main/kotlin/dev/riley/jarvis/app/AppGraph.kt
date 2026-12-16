@@ -19,6 +19,9 @@ import dev.riley.jarvis.data.VoiceController
 import dev.riley.jarvis.data.WorkspaceRepository
 import dev.riley.jarvis.data.hub.HubChatRepository
 import dev.riley.jarvis.data.hub.HubClient
+import dev.riley.jarvis.data.voice.AndroidMic
+import dev.riley.jarvis.data.voice.AndroidSayPlayer
+import dev.riley.jarvis.data.voice.HubVoiceController
 import dev.riley.jarvis.data.hub.HubScheduleRepository
 import dev.riley.jarvis.data.hub.HubTaskRepository
 import dev.riley.jarvis.data.hub.PrefsChatIdStore
@@ -42,17 +45,27 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     /** The one connection to the hub; sign-in and chat both go through it. */
     val hub = HubClient(appScope)
     /** The hub's chat, tasks and schedule; [sampleData] swaps in placeholders for the on-device UI tests. */
-    val chat: ChatRepository = if (sampleData) FakeChatRepository(appScope) else HubChatRepository(
+    private val hubChat: HubChatRepository? = if (sampleData) null else HubChatRepository(
         hub,
         PrefsChatIdStore(context.applicationContext.getSharedPreferences("hub", Context.MODE_PRIVATE)),
         appScope,
     )
+    val chat: ChatRepository = hubChat ?: FakeChatRepository(appScope)
     val tasks: TaskRepository = if (sampleData) FakeTaskRepository() else HubTaskRepository(hub, appScope)
     val schedule: ScheduleRepository = if (sampleData) FakeScheduleRepository() else HubScheduleRepository(hub, appScope)
     val workspace: WorkspaceRepository = FakeWorkspaceRepository()
     val sessions: SessionRepository = FakeSessionRepository()
     val settings: SettingsRepository = FakeSettingsRepository()
-    val voice: VoiceController = FakeVoiceController(appScope)
+    val voice: VoiceController = hubChat?.let { repo ->
+        HubVoiceController(
+            hub = hub,
+            scope = appScope,
+            chatId = repo::currentChatId,
+            mode = { repo.mode.value },
+            mic = AndroidMic(),
+            player = AndroidSayPlayer(context.applicationContext.cacheDir),
+        )
+    } ?: FakeVoiceController(appScope)
     val attachments: AttachmentStore = LocalAttachmentStore(context.applicationContext)
 
     /** The phone's own Schedule alerts; none in the on-device UI tests. */

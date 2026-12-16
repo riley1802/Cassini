@@ -66,6 +66,9 @@ fun VoiceOrb(
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
     muted: Boolean = false,
+    // Mic level, 0 to 1, while listening. Null keeps the phase's own motion.
+    level: Float? = null,
+    description: String? = null,
 ) {
     val clock = rememberInfiniteTransition(label = "orb")
     val t by clock.animateFloat(
@@ -78,27 +81,41 @@ fun VoiceOrb(
         targetValue = when {
             muted -> 0.08f
             phase == VoicePhase.Speaking -> 1f
-            phase == VoicePhase.Listening -> 0.45f
+            phase == VoicePhase.Listening -> 0.08f + 0.92f * (level ?: 0.45f).coerceIn(0f, 1f)
+            phase == VoicePhase.Idle -> 0.1f
             else -> 0.15f
         },
         animationSpec = JarvisMotion.settle(),
         label = "orbEnergy",
     )
-    OrbCanvas(t = { t }, energy = { energy }, muted = muted, size = size, modifier = modifier.testTag("voiceOrb"))
+    val label = description ?: stringResource(R.string.app_name)
+    OrbCanvas(
+        t = { t },
+        energy = { energy },
+        muted = muted,
+        size = size,
+        modifier = modifier.testTag("voiceOrb").semantics { contentDescription = label },
+    )
 }
 
 /** The app's mark in headers: the orb, drawn still, so it costs nothing when idle. Placeholder logo. */
 @Composable
 fun LogoMark(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    OrbCanvas(t = { 0.15f }, energy = { 0.55f }, muted = false, size = size, modifier = modifier)
+    val appName = stringResource(R.string.app_name)
+    OrbCanvas(
+        t = { 0.15f },
+        energy = { 0.55f },
+        muted = false,
+        size = size,
+        modifier = modifier.semantics { contentDescription = appName },
+    )
 }
 
 /** Reads [t] and [energy] only inside the draw phase, so animating them never recomposes. */
 @Composable
 private fun OrbCanvas(t: () -> Float, energy: () -> Float, muted: Boolean, size: Dp, modifier: Modifier) {
     val c = JarvisTheme.colors
-    val appName = stringResource(R.string.app_name)
-    Canvas(modifier.size(size).semantics { contentDescription = appName }) {
+    Canvas(modifier.size(size)) {
         val e = energy()
         val phaseT = t()
         val breathe = 1f + 0.04f * e * sin(2 * PI * phaseT).toFloat()

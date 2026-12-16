@@ -14,7 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.riley.jarvis.app.AppGraph
 import dev.riley.jarvis.data.Channel
+import dev.riley.jarvis.data.VoicePhase
 import dev.riley.jarvis.ui.chat.AddToChatContent
 import dev.riley.jarvis.ui.chat.ChatScreen
 import dev.riley.jarvis.ui.chat.rememberAttachmentPickers
@@ -200,6 +207,18 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
     val importing by vm.importing.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.onOrb() else vm.micRefused()
+    }
+    val talk = {
+        val phase = vm.voiceState.value.phase
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        // Stopping a turn does not need the mic again. Starting one does, the first time included.
+        if (phase != VoicePhase.Listening && !granted) askMic.launch(Manifest.permission.RECORD_AUDIO)
+        else vm.onOrb()
+    }
     ChatScreen(
         messages = messages,
         draft = draft,
@@ -213,7 +232,8 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
         onDraftChange = vm::onDraftChange,
         onSend = { vm.send() },
         onAdd = onAdd,
-        onStartVoice = vm::startVoice,
+        onStartVoice = talk,
+        onOrb = talk,
         onToggleMute = vm::toggleMute,
         onEndVoice = vm::endVoice,
         mode = mode,

@@ -57,6 +57,10 @@ class HubChatRepository(
 
     private val lock = Any()
     private var chatId: String? = chatIds.load()
+    private var channel = Channel.EVERYTHING_ID
+
+    /** The hub chat the next voice turn should join, if one already exists. */
+    fun currentChatId(): String? = synchronized(lock) { chatId }
     /** Riley's messages by client id, so an ack can tie the hub's message id to the bubble. */
     private val byClientId = HashMap<String, Long>()
     /** The channel each of Riley's hub message ids was sent from. */
@@ -76,6 +80,7 @@ class HubChatRepository(
         if (trimmed.isEmpty() && attachments.isEmpty()) return
         val clientId = UUID.randomUUID().toString()
         val out = synchronized(lock) {
+            channel = channelId
             val local = ids.incrementAndGet()
             byClientId[clientId] = local
             add(ChatMessage(local, channelId, Author.User, trimmed, spoken, attachments))
@@ -143,6 +148,12 @@ class HubChatRepository(
             is HubIn.ChatReply -> {
                 val channel = channelOf[frame.replyTo] ?: return
                 upsertReply(frame.replyTo, channel) { it.copy(text = frame.text, pending = false, steps = closeSteps(it.steps, now())) }
+            }
+            is HubIn.VoiceFinal -> {
+                if (frame.text.isBlank()) return
+                val local = ids.incrementAndGet()
+                byClientId[frame.clientId] = local
+                add(ChatMessage(local, channel, Author.User, frame.text, spoken = true))
             }
             is HubIn.ChatError -> {
                 val channel = frame.messageId?.let { channelOf[it] }

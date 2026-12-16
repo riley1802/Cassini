@@ -2,11 +2,13 @@ package dev.riley.jarvis.data.hub
 
 import dev.riley.jarvis.data.ChatMode
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 class HubProtocolTest {
     @Test
@@ -126,5 +128,32 @@ class HubProtocolTest {
         val del = JSONObject(HubOut.ScheduleDelete("u9").encode())
         assertEquals("schedule.delete", del.getString("type"))
         assertEquals("u9", del.getString("id"))
+    }
+
+    @Test
+    fun voiceMessagesRoundTrip() {
+        val clip = JSONObject(HubOut.VoiceClip("c", null, ChatMode.Flint, listOf(byteArrayOf(1, 2))).encode())
+        assertEquals("voice.clip", clip.getString("type"))
+        assertEquals("flint", clip.getString("mode"))
+        assertFalse(clip.has("chat_id"))
+        assertArrayEquals(byteArrayOf(1, 2), Base64.getDecoder().decode(clip.getJSONArray("packets").getString(0)))
+        assertEquals("voice.hush", HubOut.VoiceHush.encode().let { JSONObject(it).getString("type") })
+
+        val audio = Base64.getEncoder().encodeToString(byteArrayOf(9))
+        val say = HubIn.parse(
+            """{"type":"voice.say","message_id":"m","seq":1,"audio":"$audio","last":true}""",
+        ) as HubIn.VoiceSay
+        assertEquals("m", say.messageId)
+        assertEquals(1, say.seq)
+        assertTrue(say.last)
+        assertArrayEquals(byteArrayOf(9), say.audio)
+
+        val err = HubIn.parse(
+            """{"type":"voice.error","client_id":"c","text":"I didn't hear anything.","reason":"empty"}""",
+        ) as HubIn.VoiceError
+        assertEquals("empty", err.reason)
+        assertEquals("I didn't hear anything.", err.text)
+        val partial = HubIn.parse("""{"type":"voice.partial","client_id":"c","text":"what"}""") as HubIn.VoicePartial
+        assertEquals("what", partial.text)
     }
 }

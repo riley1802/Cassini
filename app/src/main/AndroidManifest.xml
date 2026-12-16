@@ -3,6 +3,8 @@
 
     <!-- The hub, over the tailnet. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Tap to talk. Asked the first time he taps the orb. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Schedule alerts: the phone notifies at an item's time, set as exact alarms so they come
          on the minute. USE_EXACT_ALARM is granted at install (Android 13 and up); Android 12
          grants SCHEDULE_EXACT_ALARM the same way. Boot lets the alarms be set again after a restart. -->

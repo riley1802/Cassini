@@ -5,7 +5,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.border
 import dev.riley.jarvis.ui.theme.metal
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import dev.riley.jarvis.data.VoicePhase
 import dev.riley.jarvis.data.VoiceState
 import dev.riley.jarvis.ui.components.JarvisIconButton
 import dev.riley.jarvis.ui.components.ButtonStyle
@@ -82,6 +82,7 @@ fun ChatScreen(
     onSend: () -> Unit,
     onAdd: () -> Unit,
     onStartVoice: () -> Unit,
+    onOrb: () -> Unit = onStartVoice,
     onToggleMute: () -> Unit,
     onEndVoice: () -> Unit,
     modifier: Modifier = Modifier,
@@ -113,13 +114,34 @@ fun ChatScreen(
                 Bubble(message, Modifier.animateItem())
             }
         }
-        AnimatedVisibility(
-            visible = voice.active,
-            enter = fadeIn(JarvisMotion.fadeIn()) + scaleIn(JarvisMotion.bouncy(), initialScale = 0.6f),
-            exit = fadeOut(JarvisMotion.fadeOut()) + scaleOut(targetScale = 0.6f),
-            modifier = Modifier.align(Alignment.CenterHorizontally),
+        Column(
+            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            VoiceOrb(voice.phase, muted = voice.muted, size = 64.dp, modifier = Modifier.padding(bottom = 10.dp))
+            VoiceOrb(
+                phase = voice.phase,
+                muted = voice.muted,
+                level = if (voice.phase == VoicePhase.Listening) voice.level else null,
+                size = 64.dp,
+                description = "Talk",
+                modifier = Modifier.pressable(onClick = onOrb, onClickLabel = "Talk"),
+            )
+            if (!voice.partial.isNullOrBlank()) {
+                Text(
+                    voice.partial,
+                    style = JarvisTheme.type.caption,
+                    color = JarvisTheme.colors.textSecondary,
+                    modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp).testTag("voicePartial"),
+                )
+            }
+            if (voice.micOff) {
+                Text(
+                    stringResource(R.string.mic_off),
+                    style = JarvisTheme.type.caption,
+                    color = JarvisTheme.colors.textSecondary,
+                    modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp).testTag("micOff"),
+                )
+            }
         }
         if (error != null) {
             LaunchedEffect(error) {

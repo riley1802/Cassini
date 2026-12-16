@@ -197,3 +197,57 @@ stored; the hub asks systemd when each timer it is set to show fires next
 carry `unit` (the timer's name) and `by: desktop`, and only runs still to
 come are listed. `automatic` on `schedule` is `off` when no timers are set,
 and `unavailable` when one couldn't be read; the rest are still listed.
+
+## Voice
+
+Tap to talk. The phone streams Opus to the hub; the hub streams it to
+speech-to-text and speaks the reply back on the device that tapped last.
+`JARVIS_STT_URL` (default `http://127.0.0.1:8089`) and `JARVIS_TTS_URL`
+(default `http://127.0.0.1:8092`).
+
+One signed-in session has one voice device: the connection that sent the
+latest `voice.start`. A `voice.clip` claims it too, because that turn
+replaces a stream the phone already lost. A later `voice.start` from
+another device moves it. `voice.say` goes only to that connection. Every
+device still gets the text (`chat.ack`, `chat.message`, `chat.delta`,
+`chat.reply`).
+
+Binary WebSocket frames after `voice.start`, and before `voice.stop`, are
+that turn's Opus packets, in order. They are the raw packets (no Ogg),
+16 kHz mono, the same bytes the phone's encoder produced.
+
+### App to hub
+
+| type | fields | meaning |
+|---|---|---|
+| `voice.start` | `client_id`, optional `chat_id`, optional `mode` | starts a turn. This connection becomes the voice device |
+| `voice.stop` | `client_id` | he tapped again, or about 3 s of silence on the phone |
+| `voice.clip` | `client_id`, optional `chat_id`, optional `mode`, `packets` (list of base64 Opus packets, the whole turn) | sent after a dropped stream, on reconnect, instead of the stream. This connection becomes the voice device |
+| `voice.hush` | | tapped the orb while it was talking. Stop speaking now |
+
+`client_id` is the same kind of id as `chat.send`: resending a turn with
+the same `client_id` is safe. The hub answers the same `chat.ack` with
+`"duplicate": true` and does not transcribe or answer again.
+
+### Hub to app
+
+| type | fields | meaning |
+|---|---|---|
+| `voice.partial` | `client_id`, `text` | live words. They may change as he keeps talking |
+| `voice.final` | `client_id`, `text` | the transcript. Then the hub handles `text` exactly like `chat.send` with this `client_id` (same `chat.ack`, routing, duplicate handling) |
+| `voice.say` | `message_id` (the reply's), `seq` (0, 1, 2, …), `audio` (base64 Ogg Opus of one sentence), `last` (true on the final sentence) | spoken reply, only to the voice device, one sentence at a time |
+| `voice.error` | `client_id` when known, `text` (shown to Riley as is), `reason` | the turn or the voice failed. `reason` is `busy`, `stt_down`, `tts_down` or `empty` |
+
+The reply is cut into sentences as it arrives (Flint's `chat.delta`, or a
+whole `phone.reply`). A sentence ends at `.` `!` or `?` followed by a space
+or the end of the reply. Decimals (`3.5`) and `Mr.` `Dr.` `e.g.` `i.e.` do
+not end one. A code block is not spoken: the hub says "I put the code on
+screen." once instead. `voice.hush` stops further `voice.say` for that reply
+and drops sentences still queued. The text reply keeps going.
+
+| what happened | hub sends | chat message |
+|---|---|---|
+| speech-to-text is busy (`error: busy`) | `voice.error` `reason: busy` | nothing |
+| speech-to-text is down, not ready, or no final within 10 s | `voice.error` `reason: stt_down` | nothing |
+| the final text is empty | `voice.error` `reason: empty` | nothing |
+| the voice service is down or refuses a sentence | the text reply as usual (`chat.delta` / `chat.reply`), and `voice.error` `reason: tts_down` once | the reply is stored and sent |

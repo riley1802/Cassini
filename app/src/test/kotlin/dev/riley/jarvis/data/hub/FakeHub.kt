@@ -5,6 +5,7 @@ import mockwebserver3.MockWebServer
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONObject
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -20,6 +21,7 @@ class FakeHub(
 ) : WebSocketListener() {
     val server = MockWebServer()
     val received = LinkedBlockingQueue<JSONObject>()
+    val bytes = LinkedBlockingQueue<ByteArray>()
     @Volatile var socket: WebSocket? = null
     @Volatile var ackChats = true
     var tokens = mutableSetOf<String>()
@@ -52,6 +54,10 @@ class FakeHub(
                     .put("passkey", JSONObject().put("on", true).put("count", passkeys)),
             ).toString(),
         )
+    }
+
+    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        this.bytes.add(bytes.toByteArray())
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {

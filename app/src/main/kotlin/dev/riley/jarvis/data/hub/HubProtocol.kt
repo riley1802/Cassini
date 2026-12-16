@@ -3,6 +3,7 @@ package dev.riley.jarvis.data.hub
 import dev.riley.jarvis.data.ChatMode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Base64
 
 /**
  * The hub's WebSocket protocol, as backend/hub/PROTOCOL.md describes it: one JSON object per
@@ -94,6 +95,10 @@ sealed interface HubIn {
     data class ScheduleChanged(val item: HubScheduleItem) : HubIn
     data class ScheduleDeleted(val id: String) : HubIn
     data class Pong(val t: Long?) : HubIn
+    data class VoicePartial(val clientId: String, val text: String) : HubIn
+    data class VoiceFinal(val clientId: String, val text: String) : HubIn
+    data class VoiceSay(val messageId: String, val seq: Int, val audio: ByteArray, val last: Boolean) : HubIn
+    data class VoiceError(val clientId: String?, val text: String, val reason: String) : HubIn
     data class Unknown(val type: String) : HubIn
 
     companion object {
@@ -163,6 +168,15 @@ sealed interface HubIn {
                 "schedule.changed" -> item(o.optJSONObject("item"))?.let(::ScheduleChanged) ?: Unknown(type)
                 "schedule.deleted" -> ScheduleDeleted(o.optString("id"))
                 "pong" -> Pong(if (o.has("t") && !o.isNull("t")) o.optLong("t") else null)
+                "voice.partial" -> VoicePartial(o.optString("client_id"), o.optString("text"))
+                "voice.final" -> VoiceFinal(o.optString("client_id"), o.optString("text"))
+                "voice.say" -> VoiceSay(
+                    messageId = o.optString("message_id"),
+                    seq = o.optInt("seq"),
+                    audio = Base64.getDecoder().decode(o.optString("audio")),
+                    last = o.optBoolean("last"),
+                )
+                "voice.error" -> VoiceError(o.str("client_id"), o.optString("text"), o.optString("reason"))
                 else -> Unknown(type)
             }
         }
@@ -295,6 +309,36 @@ sealed interface HubOut {
         override val type = "ping"
         override fun fields(o: JSONObject) { o.put("t", t) }
     }
+    data class VoiceStart(val clientId: String, val chatId: String?, val mode: ChatMode?) : HubOut {
+        override val type = "voice.start"
+        override fun fields(o: JSONObject) {
+            o.put("client_id", clientId)
+            if (chatId != null) o.put("chat_id", chatId)
+            if (mode != null) o.put("mode", mode.wire)
+        }
+    }
+    data class VoiceStop(val clientId: String) : HubOut {
+        override val type = "voice.stop"
+        override fun fields(o: JSONObject) { o.put("client_id", clientId) }
+    }
+    /** The whole turn, after the stream dropped. Packets are raw Opus, sent as base64. */
+    data class VoiceClip(
+        val clientId: String,
+        val chatId: String?,
+        val mode: ChatMode?,
+        val packets: List<ByteArray>,
+    ) : HubOut {
+        override val type = "voice.clip"
+        override fun fields(o: JSONObject) {
+            o.put("client_id", clientId)
+            if (chatId != null) o.put("chat_id", chatId)
+            if (mode != null) o.put("mode", mode.wire)
+            val arr = JSONArray()
+            packets.forEach { arr.put(Base64.getEncoder().encodeToString(it)) }
+            o.put("packets", arr)
+        }
+    }
+    data object VoiceHush : HubOut { override val type = "voice.hush" }
 
     fun encode(): String = JSONObject().put("type", type).also(::fields).toString()
 }
