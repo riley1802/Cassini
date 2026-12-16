@@ -24,6 +24,13 @@ can end a failed request with HTTP 200 and no text.
 Jobs are served one at a time, chats before background work; a background
 job that is already running finishes first. No max_tokens is sent: Flint's
 thinking alone ran from 215 to over 1,000 tokens on one short question.
+
+Warm-up (Riley's pick Dec 15 2026, "Warm on app open"): when the app signs
+in, the hub asks for Auto's model as background work, so the ~15 s load
+happens while he types. It is only asked for when nothing is loaded, so it
+never pushes out a model someone else is using (the night agent's Qwen4),
+and at most once a minute. A chat that waits behind a warm-up sees
+"loading", not "queued", because loading is what it is waiting for.
 """
 
 import asyncio
@@ -41,7 +48,8 @@ class FlintError(Exception):
 
 
 class Flint:
-    def __init__(self, base_url, api_key=None, *, start_timeout=30.0, poll=0.25, client=None):
+    def __init__(self, base_url, api_key=None, *, start_timeout=30.0, poll=0.25, client=None,
+                 warm_gap=60.0):
         self.base = base_url.rstrip("/")
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.start_timeout = start_timeout
@@ -55,6 +63,8 @@ class Flint:
         self._busy = None  # the running job
         self._worker = None
         self._listeners = []
+        self.warm_gap = warm_gap
+        self._last_warm = None  # time.monotonic() of the last warm-up asked for
 
     # ------------------------------------------------------------ state
 
@@ -132,8 +142,45 @@ class Flint:
     async def _announce_queue(self):
         if self._busy is None:
             return
+        warming = self._busy.get("warm", False)
         for pos, (_, _, job) in enumerate(self._queue, start=1):
-            await job["emit"]("queued", position=pos)
+            if warming and pos == 1:
+                # Only a warm-up is ahead: the wait is the model loading.
+                await job["emit"]("loading")
+            else:
+                await job["emit"]("queued", position=pos)
+
+    async def warm(self, model):
+        """Asks Minty to load model ahead of a chat. Returns why it did or
+        didn't: "warming", or the reason it was skipped."""
+        if not self.base or not model:
+            return "not_configured"
+        now = time.monotonic()
+        if self._last_warm is not None and now - self._last_warm < self.warm_gap:
+            return "too_soon"
+        if self._busy is not None or self._queue:
+            return "busy"
+        st = await self._status()
+        if st is None:
+            return "no_status"  # not PolyStrata (or not reachable): don't guess
+        if st.get("loaded"):
+            # Already this model, or another one someone may be using.
+            return "loaded" if st.get("model") == model else "other_model"
+        self._last_warm = now
+
+        async def quiet(stage, **fields):
+            pass
+
+        fut = asyncio.get_running_loop().create_future()
+        # Nobody waits on a warm-up; a failure shows up in the next chat.
+        fut.add_done_callback(lambda f: f.cancelled() or f.exception())
+        job = {"messages": None, "emit": quiet, "future": fut, "priority": BACKGROUND,
+               "model": model, "warm": True}
+        self._queue.append((BACKGROUND, next(self._seq), job))
+        self._queue.sort(key=lambda j: j[:2])
+        self._wake.set()
+        self.start()
+        return "warming"
 
     async def _run(self):
         while True:
@@ -144,7 +191,10 @@ class Flint:
             self._busy = job
             await self._announce_queue()
             try:
-                text = await self._answer(job["messages"], job["emit"], job.get("model"))
+                if job.get("warm"):
+                    text = await self._load(job["model"])
+                else:
+                    text = await self._answer(job["messages"], job["emit"], job.get("model"))
                 job["future"].set_result(text)
             except Exception as e:  # noqa: BLE001 - every failure goes back to the asker
                 if not job["future"].done():
@@ -181,6 +231,19 @@ class Flint:
             r.raise_for_status()
             self.model = r.json()["data"][0]["id"]
         return self.model
+
+    async def _load(self, model):
+        """The warm-up itself: one token from model, which makes PolyStrata
+        load it. PolyStrata has no load-only call that the hub knows of."""
+        await self._set_state("loading")
+        body = {"model": model, "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 1, "stream": False}
+        r = await self.http.post(f"{self.base}/v1/chat/completions", json=body,
+                                 headers=self.headers)
+        if r.status_code != 200:
+            raise FlintError(f"Warming {model} answered HTTP {r.status_code}")
+        await self._set_state("ready")
+        return ""
 
     async def _answer(self, messages, emit, model=None):
         health = await self._wait_for_server(emit)

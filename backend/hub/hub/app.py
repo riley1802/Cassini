@@ -46,6 +46,9 @@ class Settings:
         # Which phone model answers when Auto's router picks the phone.
         self.auto_phone_model = env.get("JARVIS_AUTO_PHONE_MODEL", "fast")
         self.flint_watch_every = float(env.get("JARVIS_FLINT_WATCH_EVERY", "5"))
+        # Load Auto's model on Minty when the app signs in (Riley's pick,
+        # Dec 15 2026, "Warm on app open"). "0" turns it off.
+        self.warm_on_sign_in = env.get("JARVIS_WARM_ON_SIGN_IN", "1") != "0"
         # Which model on Minty answers each chat mode, as "mode=model,..."
         # (Riley's picks, Dec 15 2026: Auto and Fast Qwen3.6, Smart Qwen4,
         # Flint Flint). A mode named here is answered by the hub on Minty
@@ -200,6 +203,8 @@ class Hub:
         self.clients.add(conn.ws)
         await conn.ws.send_json({"type": "auth.ok", "method": method, "resumed": resumed,
                                  "resume_token": token})
+        if self.s.warm_on_sign_in and self.s.mode_models.get("auto"):
+            self._spawn(self.flint.warm(self.s.mode_models["auto"]))
 
     async def passkey_add(self, conn, msg):
         kind = msg.get("type")
