@@ -5,7 +5,8 @@
     python3 backend/hub/chat.py --mode smart    Auto, Fast, Smart or Flint
     python3 backend/hub/chat.py --url wss://nixos.taile9f484.ts.net:8443/v1/ws
 
-It signs in with the PIN (never shown or saved), then each line you type is
+It signs in with the PIN (never shown or saved; the first time, when no PIN
+exists yet, it asks for a new one twice and sets it), then each line you type is
 one message. It prints every stage the hub reports, with the time since you
 pressed Enter, then the answer as it arrives. An empty line or Ctrl-D ends it.
 """
@@ -109,6 +110,27 @@ class WebSocket:
             pass
 
 
+PIN_LENGTH = 4
+
+
+def pin_problem(pin):
+    """Why this isn't a PIN the hub takes, or None if it is."""
+    if len(pin) == PIN_LENGTH and pin.isascii() and pin.isdigit():
+        return None
+    return (f"That wasn't {PIN_LENGTH} digits. If you used the number pad, check Num Lock "
+            "(with it off, the keys send arrows).")
+
+
+def ask_pin(prompt, read=getpass.getpass):
+    """Asks until the answer is 4 digits, so a typo never reaches the hub."""
+    while True:
+        pin = read(prompt)
+        problem = pin_problem(pin)
+        if problem is None:
+            return pin
+        print(problem)
+
+
 def main():
     p = argparse.ArgumentParser(description="Typed chat with the Cassini hub.")
     p.add_argument("--url", default=URL)
@@ -119,7 +141,16 @@ def main():
     ws = WebSocket(a.url)
     ready = ws.recv()
     print(f"connected in {(time.monotonic() - t0) * 1000:.0f} ms; models on Minty: {ready.get('flint')}")
-    ws.send({"type": "auth.pin", "pin": getpass.getpass("PIN: ")})
+    if (ready.get("auth") or {}).get("pin_set") is False:
+        print("No PIN is set yet. Pick a 4-digit PIN.")
+        while True:
+            pin = ask_pin("New PIN: ")
+            if pin == ask_pin("Same PIN again: "):
+                break
+            print("Those didn't match. Start again.")
+        ws.send({"type": "auth.pin.first", "pin": pin})
+    else:
+        ws.send({"type": "auth.pin", "pin": ask_pin("PIN: ")})
     ok = ws.recv()
     if ok.get("type") != "auth.ok":
         sys.exit(f"sign-in failed: {ok.get('reason')} {ok.get('text', '')}".strip())
