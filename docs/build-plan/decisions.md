@@ -54,6 +54,15 @@ decision changes `roadmap.md`, the roadmap points here.
   the voice folder name and PR order. Risk: copied tables owned by the
   `jarvis` role. On Dec 17 he said "Nothing now" for the rename.
 
+## Dec 17 2026, midday
+
+Chat memory, first tools, Cassini's files (system prompt, `user.md`,
+`soul.md`, `opinions.md`) and dreaming were decided with Riley on Dec 17
+between 11:27 AM and 12:16 PM. Each decision, in his words, is in the job
+file that builds it: `jobs/01-chat-memory.md` to `jobs/04-dreaming.md`.
+Dreaming now runs on Qwen3.6, not Flint, and edits the files itself with
+Undo instead of asking first.
+
 ## Still open
 
 See `open-picks.md`: 11 (profiles, parked), 16 (after the 21 days),
