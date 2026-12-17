@@ -10,14 +10,14 @@
                 android:startColor="#FFF4F4F5" android:endColor="#FFA1A1AA" />
         </aapt:attr>
     </path>
-    <!-- The waveform mark in heat-tinted titanium, deep purple to gold (the accent's deep tones). -->
+    <!-- The waveform mark in heat-tinted titanium, deep purple to rose (gold became rose in the styling pass). -->
     <path android:strokeWidth="2.4"
         android:strokeLineCap="round" android:fillColor="#00000000"
         android:pathData="M39.6,51.0L39.6,57.0M44.4,48.5L44.4,59.5M49.2,46.0L49.2,62.0M54.0,44.0L54.0,64.0M58.8,46.0L58.8,62.0M63.6,48.5L63.6,59.5M68.4,51.0L68.4,57.0">
         <aapt:attr name="android:strokeColor">
             <gradient android:type="linear" android:startX="38" android:startY="54"
                 android:endX="70" android:endY="54"
-                android:startColor="#FF5B48C2" android:endColor="#FFB98530" />
+                android:startColor="#FF5B48C2" android:endColor="#FFE58BB5" />
         </aapt:attr>
     </path>
 </vector>
