@@ -11,7 +11,7 @@
 > search all those things and study up and make the plan files and make
 > steps for me to follow and everything like that.
 
-He dropped Discord the same day. Nothing of this exists yet (Dec 8).
+He dropped Discord the same day. Nothing of this is built yet (checked Dec 17).
 
 ## Decided (Dec 8 2026)
 
@@ -40,36 +40,23 @@ flowchart LR
 
 The boxes are the decided shape. The details inside them are open (below).
 
-## Open (ask Riley, one at a time)
+## Details (all decided Dec 8 to Dec 16 2026)
 
-- **Search engine.** Being put to him now (Dec 8). Facts gathered: nixpkgs
-  has a SearXNG NixOS module (`services.searx`); SearXNG's JSON output must
-  be turned on in its settings; Brave's search API and Tavily are paid or
-  metered outside services. Nix-forge's notes say SearXNG and Crawl4AI were
-  removed on purpose and come back only if Riley asks; his "local search
-  services" pick counts as that ask for search.
-- **Page reader** (for example Crawl4AI). A separate question after the
-  search engine.
-- **Speech to text.** Which desktop model transcribes a dump: the live
-  Nemotron Streaming ears, or the on-demand transcription service (Fluid
-  Speech, in Nix-forge but off).
-- **Which model does the condensing, research and writing**, and where it
-  runs. Models on Minty load one at a time, and the overnight build agent
-  uses Minty at night (see pick 2 in `open-picks.md`).
-- **When the daily job runs**, so it doesn't collide with the overnight
-  build or with dreaming (around 4 AM).
-- **Where the plan files go and how Riley sees them**: in the app (a screen
-  or chat), as files, as Tasks, or something else.
-- **"start jobs to research"**: whether the job may start other agent work
-  (for example hand research to the overnight agent) or only does its own
-  research.
-- **Recording details**: where the button sits, any length limit, whether a
-  dump recorded with the desktop unreachable waits on the phone, and how
-  long audio is kept after it's transcribed (raw transcripts are kept 30
-  days in the memory plan; dumps aren't covered).
+| Detail | His pick |
+|---|---|
+| Search engine and page reader | SearXNG + Crawl4AI on the desktop (Dec 8), both enabled. The hub calls them over loopback. |
+| Speech to text | "Fluid Speech" (Dec 16, 12:18 AM): Fluid Speech Pro (parakeet.cpp, Nix-forge `services/fluid-speech.nix`, off today). His reason: "better transcription accuracy". |
+| Where it runs | "3050, 2 GB" (Dec 16, 12:20 AM): on the RTX 3050 beside Nemotron (3,072 MiB cap), capped at 2,048 MiB. First build step: measure its real VRAM before setting the cap. |
+| Model that condenses, researches and writes | "Qwen3.6" (Dec 16, 12:20 AM), on Minty through the hub's central model queue (`decisions.md`). |
+| When the daily job runs | "8 AM" Central (Dec 16, 12:22 AM). Waits if a Steam game is open on Minty. With the central queue, it waits its turn behind his live chat. |
+| Where plans go | "Add to Tasks button" (Dec 16, 12:24 AM): each morning's plan is a document in Make, with a chat line linking to it. Each plan has an "Add to Tasks" button that turns its steps into his own to-dos (owner riley) only when he taps it. |
+| Starting other work | "yes it can research by itself, i have to aprove overnight jobs" (Dec 16, 12:26 AM): the job researches on its own; anything for an overnight agent needs his approval (for example a "Research tonight" button). |
+| Record button | "2 and 3" (Dec 16, 12:41 AM): long-press the tap-to-talk control starts a dump, plus a home screen widget and a Quick Settings tile. The widget needs the cover-screen check. Note: the orb was removed from Chat on Dec 17 (#29); talk is now the message-box mic, so the long-press moves there. Confirm with Riley. |
+| Length | "15-minute cap" (Dec 16, 12:42 AM): recording stops at 15:00. The hub cuts audio into chunks for Fluid Speech; parakeet.cpp's one-pass length is untested. |
+| Desktop unreachable | "Wait on phone" (Dec 16, 12:43 AM): the dump saves on the phone and uploads when the hub is back; the app shows "N dumps waiting"; no expiry. |
+| Audio kept | "30 days" (Dec 16, 1:22 AM): audio kept 30 days after transcription, same as the transcript, then both expire. |
 
-## What an agent can build before those answers
+## What an agent can build now
 
-Nothing that needs one of the open details. Each piece above needs at least
-one answer first, starting with the recording details and speech to text for
-the intake, so ask those first if Riley wants intake built before the job.
+Everything above is decided. One detail to confirm first: where the
+long-press lives now that the orb is gone.
