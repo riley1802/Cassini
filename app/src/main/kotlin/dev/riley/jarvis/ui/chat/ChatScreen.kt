@@ -59,7 +59,6 @@ import dev.riley.jarvis.data.VoicePhase
 import dev.riley.jarvis.data.VoiceState
 import dev.riley.jarvis.ui.components.JarvisIconButton
 import dev.riley.jarvis.ui.components.ButtonStyle
-import dev.riley.jarvis.ui.components.VoiceOrb
 import dev.riley.jarvis.ui.icons.JarvisIcons
 import dev.riley.jarvis.ui.theme.JarvisMotion
 import dev.riley.jarvis.ui.theme.JarvisShapes
@@ -69,7 +68,7 @@ import dev.riley.jarvis.data.ChatMode
 import kotlinx.coroutines.delay
 
 /**
- * The conversation: bubbles, the voice orb while a voice session runs, and the input row.
+ * The conversation: bubbles, the live words while a voice session runs, and the input row.
  * Stateless: everything comes in as values and lambdas so previews and tests can drive it.
  */
 @Composable
@@ -87,7 +86,6 @@ fun ChatScreen(
     onSend: () -> Unit,
     onAdd: () -> Unit,
     onStartVoice: () -> Unit,
-    onOrb: () -> Unit = onStartVoice,
     onToggleMute: () -> Unit,
     onEndVoice: () -> Unit,
     modifier: Modifier = Modifier,
@@ -149,20 +147,12 @@ fun ChatScreen(
             Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            VoiceOrb(
-                phase = voice.phase,
-                muted = voice.muted,
-                level = if (voice.phase == VoicePhase.Listening) voice.level else null,
-                size = 64.dp,
-                description = "Talk",
-                modifier = Modifier.pressable(onClick = onOrb, onClickLabel = "Talk"),
-            )
             if (!voice.partial.isNullOrBlank()) {
                 Text(
                     voice.partial,
                     style = JarvisTheme.type.caption,
                     color = JarvisTheme.colors.textSecondary,
-                    modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp).testTag("voicePartial"),
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp).testTag("voicePartial"),
                 )
             }
             if (voice.micOff) {
@@ -170,7 +160,7 @@ fun ChatScreen(
                     stringResource(R.string.mic_off),
                     style = JarvisTheme.type.caption,
                     color = JarvisTheme.colors.textSecondary,
-                    modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp).testTag("micOff"),
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp).testTag("micOff"),
                 )
             }
         }
@@ -341,6 +331,12 @@ private fun InputRow(
                             if (voice.muted) JarvisIcons.Mic else JarvisIcons.MicOff,
                             if (voice.muted) "Unmute" else "Mute",
                             onToggleMute,
+                        )
+                        // In a call this is the talk button: while he is speaking it ends his turn; while
+                        // a reply is spoken it cuts the voice off and opens the mic again.
+                        JarvisIconButton(
+                            JarvisIcons.Waveform, "Talk", onStartVoice,
+                            style = ButtonStyle.Solid, modifier = Modifier.testTag("talkInCall"),
                         )
                         JarvisIconButton(JarvisIcons.Close, "End voice", onEndVoice, modifier = Modifier.testTag("endVoice"))
                     }

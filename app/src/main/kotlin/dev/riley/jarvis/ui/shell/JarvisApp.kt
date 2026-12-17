@@ -233,7 +233,6 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
         onSend = { vm.send() },
         onAdd = onAdd,
         onStartVoice = talk,
-        onOrb = talk,
         onToggleMute = vm::toggleMute,
         onEndVoice = vm::endVoice,
         mode = mode,
