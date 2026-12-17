@@ -36,6 +36,8 @@ MAX_TITLE = 500
 MAX_NOTE = 2000
 SCHEDULE_DAYS = 7  # how far ahead schedule.list looks unless the app asks
 MAX_SCHEDULE_DAYS = 62
+HISTORY_PAGE = 30  # messages per chat.history page unless the app asks for another size
+HISTORY_MAX = 100
 
 
 class Settings:
@@ -260,6 +262,8 @@ class Hub:
             await self.voice.clip(conn, msg)
         elif kind == "voice.hush":
             await self.voice.hush(conn)
+        elif kind == "chat.history":
+            await self.chat_history(ws, msg)
         elif kind == "chat.mode":
             mode = msg.get("mode")
             if mode not in db.MODES:
@@ -285,6 +289,29 @@ class Hub:
             await self.schedule_delete(msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
+
+    # ------------------------------------------------------------ history
+
+    async def chat_history(self, ws, msg):
+        """A page of older messages, for the app's scroll-up. `before` is where the app's own
+        list starts: a time ("2026-12-17T01:02:03Z"), or the `next` of the last page. Without
+        it, the newest messages come back."""
+        limit = msg.get("limit", HISTORY_PAGE)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= HISTORY_MAX:
+            raise BadRequest(f"limit must be a whole number from 1 to {HISTORY_MAX}")
+        before = _history_cursor(msg.get("before"))
+        rows = await self.store.messages_before(before, limit)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        out = [{
+            "id": str(r["id"]), "chat_id": str(r["chat_id"]), "author": r["author"],
+            "text": r["text"], "at": r["created_at"].isoformat(),
+        } for r in reversed(rows)]
+        nxt = f"{rows[-1]['created_at'].isoformat()}|{rows[-1]['id']}" if more else None
+        reply = {"type": "chat.history", "messages": out, "next": nxt}
+        if isinstance(msg.get("id"), str):
+            reply["id"] = msg["id"]
+        await ws.send_json(reply)
 
     # ------------------------------------------------------------ tasks
 
@@ -537,6 +564,23 @@ def parse_mode_models(value):
 
 class RouteError(Exception):
     pass
+
+
+def _history_cursor(value):
+    """None, or (datetime, uuid) from "<iso time>" or "<iso time>|<message id>"."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise BadRequest("before must be a time, or the next of an earlier page")
+    stamp, _, mid = value.partition("|")
+    try:
+        at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if at.tzinfo is None:
+            raise ValueError("no time zone")
+        # A bare time counts everything at that instant as newer, so the app's own first message stays out.
+        return at, (uuid.UUID(mid) if mid else uuid.UUID(int=0))
+    except ValueError:
+        raise BadRequest("before must be a time, or the next of an earlier page") from None
 
 
 def _client_id(msg):

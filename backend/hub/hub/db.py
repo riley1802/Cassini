@@ -271,6 +271,24 @@ class Store:
                 break
         return out
 
+    async def messages_before(self, before=None, limit=30, channel="everything"):
+        """A page of the channel's messages, newest first, older than `before`, which is the
+        (created_at, id) of the oldest message the caller already has (None: from the newest).
+        One extra row is read, so the caller can tell whether there is more."""
+        if before is None:
+            return await self.pool.fetch(
+                "SELECT id, chat_id, author, text, created_at FROM messages"
+                " WHERE channel_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+                channel, limit + 1,
+            )
+        at, mid = before
+        return await self.pool.fetch(
+            "SELECT id, chat_id, author, text, created_at FROM messages"
+            " WHERE channel_id = $1 AND (created_at, id) < ($2, $3)"
+            " ORDER BY created_at DESC, id DESC LIMIT $4",
+            channel, at, mid, limit + 1,
+        )
+
     # ------------------------------------------------------------ tasks
 
     _TASK_COLS = ("id, owner, created_by, client_id, title, note, status,"
