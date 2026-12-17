@@ -7,7 +7,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,7 +69,7 @@ enum class Overlay { None, Sessions, Settings, AddToChat, AddSchedule }
  * Owns only navigation state; each screen's data comes from its ViewModel.
  */
 @Composable
-fun JarvisApp(graph: AppGraph, hubNote: String? = null, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
+fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
     val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments) }
     val tasksVm = viewModel { TasksViewModel(graph.tasks) }
     val settingsVm = viewModel { SettingsViewModel(graph.settings) }
@@ -120,14 +126,7 @@ fun JarvisApp(graph: AppGraph, hubNote: String? = null, openTab: Tab? = null, on
                     onToggleMute = chatVm::toggleMute,
                     onEndVoice = chatVm::endVoice,
                 )
-                if (hubNote != null) {
-                    Text(
-                        hubNote,
-                        style = JarvisTheme.type.caption,
-                        color = JarvisTheme.colors.textSecondary,
-                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp).testTag("hubNote"),
-                    )
-                }
+                if (hubStatus != null) HubStatusLine(hubStatus)
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
@@ -277,4 +276,24 @@ private fun ScheduleTab(vm: ScheduleViewModel, onAdd: () -> Unit) {
         held = held,
         onUndo = vm::undo,
     )
+}
+
+/** The hub line: a dot in the stage colour, then the words. */
+@Composable
+private fun HubStatusLine(status: HubStatus) {
+    val c = JarvisTheme.colors
+    val dot = when (status.stage) {
+        HubStage.Blue -> c.statusLinkBlue
+        HubStage.Rose -> c.statusLinkRose
+        HubStage.Red -> c.danger
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("hubNote"),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).background(dot, CircleShape).testTag("hubDot"))
+        Spacer(Modifier.width(8.dp))
+        Text(status.text, style = JarvisTheme.type.caption, color = c.textSecondary)
+    }
 }

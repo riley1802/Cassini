@@ -90,7 +90,10 @@ fun ChatScreen(
     onMode: (ChatMode) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
+    // A line under the list (the voice words, the mic hint, an error) shrinks it, which used to
+    // leave the newest message half behind the orb. Scroll again when one comes or goes.
+    val lineUnderList = error != null || !voice.partial.isNullOrBlank() || voice.micOff
+    LaunchedEffect(messages.size, lineUnderList) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
     Column(modifier.fillMaxSize().testTag("chatScreen")) {
@@ -200,16 +203,15 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(top = 3.dp, end = 6.dp).size(14.dp),
                 )
             }
-            Text(
-                message.text,
-                style = JarvisTheme.type.body,
-                color = when {
-                    mine -> c.onChrome
-                    message.pending -> c.textSecondary
-                    else -> c.textPrimary
-                },
-                modifier = if (message.pending) Modifier.testTag("bubblePending") else Modifier,
-            )
+            val textColor = when {
+                mine -> c.onChrome
+                message.pending -> c.textSecondary
+                else -> c.textPrimary
+            }
+            val textModifier = if (message.pending) Modifier.testTag("bubblePending") else Modifier
+            // Your own words are shown as typed; a model's reply has its markdown drawn.
+            if (mine) Text(message.text, style = JarvisTheme.type.body, color = textColor, modifier = textModifier)
+            else MarkdownText(message.text, color = textColor, modifier = textModifier)
         }
         if (!mine && !message.pending) {
             // Answered: how long each stage took, faded, under the answer.

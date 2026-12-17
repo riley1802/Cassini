@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.riley.jarvis.app.AppGraph
-import dev.riley.jarvis.data.hub.HubLink
 import dev.riley.jarvis.data.hub.Passkeys
 import dev.riley.jarvis.ui.signin.SignInScreen
 import dev.riley.jarvis.ui.signin.SignInStage
@@ -32,16 +31,10 @@ fun CassiniRoot(graph: AppGraph, passkeys: Passkeys, openTab: Tab? = null, onTab
         label = "signedIn",
     ) { signedIn ->
         if (signedIn) {
-            JarvisApp(graph, hubNote = hubNote(link), openTab = openTab, onTabOpened = onTabOpened)
+            JarvisApp(graph, hubStatus = rememberHubStatus(link), openTab = openTab, onTabOpened = onTabOpened)
         } else {
             SignInScreen(signIn, passkeys, deviceName = Build.MODEL ?: "Phone", ui = ui)
         }
     }
 }
 
-/** One line under the top bar while signed in but cut off from the hub, else nothing. */
-internal fun hubNote(link: HubLink): String? = when (link) {
-    is HubLink.Online -> null
-    HubLink.Connecting -> "Reconnecting to the hub…"
-    is HubLink.Offline -> if (link.attempt == 0) null else "Can't reach the hub. Messages wait until it's back."
-}

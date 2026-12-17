@@ -41,6 +41,9 @@ data class JarvisColors(
     val heroDoc: Color,
     val heroDocLine: Color,
     val online: Color,
+    /** The hub banner's dot while it reconnects: blue for the first second, rose until three seconds. Red is [danger]. */
+    val statusLinkBlue: Color,
+    val statusLinkRose: Color,
     /** Background of bottom sheets, a step lighter than the page so the sheet edge reads. */
     val sheet: Color,
     /** Dim layer behind sheets and the open drawer. */
@@ -148,6 +151,8 @@ fun chromeColors(accent: JarvisAccent) = JarvisColors(
     heroDoc = Color(0xFF221E27),
     heroDocLine = accent.main,
     online = Color(0xFF4ADE80),
+    statusLinkBlue = Color(0xFF3B82F6),
+    statusLinkRose = Color(0xFFE58BB5),
     sheet = Color(0xFF111113),
     scrim = Color(0xFF000000),
     steelTop = Color(0xFF2E2E33),

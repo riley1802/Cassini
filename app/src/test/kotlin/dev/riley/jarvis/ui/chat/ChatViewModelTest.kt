@@ -71,6 +71,19 @@ class ChatViewModelTest {
         assertTrue(chat.sent.isEmpty())
     }
 
+    @Test fun `a spaces-only draft is cleared so the hint comes back`() {
+        vm.onDraftChange("   ")
+        assertFalse(vm.send())
+        assertEquals("", vm.draft.value)
+    }
+
+    @Test fun `spaces with an attachment still send the attachment`() {
+        vm.addImports(listOf(suspend { photo(1) }))
+        vm.onDraftChange("   ")
+        assertTrue(vm.send())
+        assertEquals(listOf("" to listOf(photo(1))), chat.sent)
+    }
+
     @Test fun `text is trimmed, sent and the draft cleared`() {
         vm.onDraftChange("  hello  ")
         assertTrue(vm.send())

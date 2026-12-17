@@ -80,7 +80,12 @@ class ChatViewModel(
     fun send(): Boolean {
         val text = _draft.value.trim()
         val files = _pending.value
-        if ((text.isEmpty() && files.isEmpty()) || _importing.value > 0) return false
+        if (text.isEmpty() && files.isEmpty()) {
+            // Spaces only: nothing to send. Drop them, so the box empties and its hint comes back.
+            _draft.value = ""
+            return false
+        }
+        if (_importing.value > 0) return false
         chat.send(_channelId.value, text, attachments = files)
         _draft.value = ""
         _pending.value = emptyList()
