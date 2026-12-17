@@ -41,6 +41,7 @@ import time
 import httpx
 
 CHAT, BACKGROUND = 0, 1
+MAX_TOOL_ROUNDS = 5
 
 
 class FlintError(Exception):
@@ -126,12 +127,13 @@ class Flint:
         if self._worker is None:
             self._worker = asyncio.create_task(self._run())
 
-    async def ask(self, messages, emit, priority=CHAT, model=None):
+    async def ask(self, messages, emit, priority=CHAT, model=None, tools=None, run_tool=None):
         """Queues a chat; emit(stage, **fields) is called for every stage
         and every piece of text. model: the model to ask (a PolyStrata
         name); None asks the server's first model. Returns the answer."""
         fut = asyncio.get_running_loop().create_future()
-        job = {"messages": messages, "emit": emit, "future": fut, "priority": priority, "model": model}
+        job = {"messages": messages, "emit": emit, "future": fut, "priority": priority,
+               "model": model, "tools": tools, "run_tool": run_tool}
         self._queue.append((priority, next(self._seq), job))
         self._queue.sort(key=lambda j: j[:2])
         await self._announce_queue()
@@ -194,7 +196,10 @@ class Flint:
                 if job.get("warm"):
                     text = await self._load(job["model"])
                 else:
-                    text = await self._answer(job["messages"], job["emit"], job.get("model"))
+                    text = await self._answer(
+                        job["messages"], job["emit"], job.get("model"),
+                        job.get("tools"), job.get("run_tool"),
+                    )
                 job["future"].set_result(text)
             except Exception as e:  # noqa: BLE001 - every failure goes back to the asker
                 if not job["future"].done():
@@ -245,7 +250,72 @@ class Flint:
         await self._set_state("ready")
         return ""
 
-    async def _answer(self, messages, emit, model=None):
+    async def _stream_round(self, model, messages, emit, *, tools=None, emit_deltas=True,
+                            emit_ready=True):
+        body = {"model": model, "messages": messages, "stream": True}
+        if tools:
+            body["tools"] = tools
+        phase = None
+        parts = []
+        calls = {}
+        async with self.http.stream(
+            "POST", f"{self.base}/v1/chat/completions", json=body, headers=self.headers
+        ) as r:
+            if r.status_code != 200:
+                detail = (await r.aread()).decode(errors="replace")[:300]
+                raise FlintError(f"Flint answered HTTP {r.status_code}: {detail}")
+            if emit_ready:
+                await emit("ready")
+                await self._set_state("busy")
+            async for line in r.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError:
+                    continue
+                if "error" in chunk:
+                    raise FlintError(f"Flint stopped with an error: {chunk['error']}")
+                for choice in chunk.get("choices", []):
+                    delta = choice.get("delta") or {}
+                    if delta.get("reasoning_content") and phase != "thinking":
+                        phase = "thinking"
+                        await emit("thinking")
+                    for tc in delta.get("tool_calls") or ():
+                        idx = tc.get("index", 0)
+                        entry = calls.setdefault(
+                            idx,
+                            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                        )
+                        if tc.get("id"):
+                            entry["id"] = tc["id"]
+                        if tc.get("type"):
+                            entry["type"] = tc["type"]
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            entry["function"]["name"] += fn["name"]
+                        if fn.get("arguments"):
+                            entry["function"]["arguments"] += fn["arguments"]
+                    text = delta.get("content")
+                    if text:
+                        parts.append(text)
+                        if emit_deltas:
+                            if phase != "writing":
+                                phase = "writing"
+                                await emit("writing")
+                            await emit("delta", text=text)
+        tool_calls = []
+        for idx in sorted(calls):
+            tc = calls[idx]
+            if not tc["id"]:
+                tc["id"] = f"call_{idx}"
+            tool_calls.append(tc)
+        return "".join(parts), parts, tool_calls
+
+    async def _answer(self, messages, emit, model=None, tools=None, run_tool=None):
         health = await self._wait_for_server(emit)
         model = model or await self._model_id()
         asleep = health == 503
@@ -263,43 +333,57 @@ class Flint:
             await emit("loading")
             await self._set_state("loading")
 
-        body = {"model": model, "messages": messages, "stream": True}
-        phase = None
-        answer = []
-        async with self.http.stream(
-            "POST", f"{self.base}/v1/chat/completions", json=body, headers=self.headers
-        ) as r:
-            if r.status_code != 200:
-                detail = (await r.aread()).decode(errors="replace")[:300]
-                raise FlintError(f"Flint answered HTTP {r.status_code}: {detail}")
-            await emit("ready")
-            await self._set_state("busy")
-            async for line in r.aiter_lines():
-                if not line.startswith("data:"):
+        conversation = list(messages)
+        has_tools = bool(tools and run_tool)
+        rounds = MAX_TOOL_ROUNDS if has_tools else 0
+        try:
+            for round_idx in range(rounds + 1):
+                allow_tools = has_tools and round_idx < MAX_TOOL_ROUNDS
+                raw_content, parts, tool_calls = await self._stream_round(
+                    model, conversation, emit,
+                    tools=tools if allow_tools else None,
+                    emit_deltas=not allow_tools,
+                    emit_ready=(round_idx == 0),
+                )
+                # Flint returns a content string alongside tool_calls, so any
+                # reply with tool_calls is handled as a tool call first.
+                if tool_calls:
+                    if not allow_tools:
+                        raise FlintError(
+                            f"{model} on Minty kept calling tools after {MAX_TOOL_ROUNDS} rounds."
+                        )
+                    conversation.append({
+                        "role": "assistant",
+                        "content": raw_content or "",
+                        "tool_calls": tool_calls,
+                    })
+                    for tc in tool_calls:
+                        fn = tc["function"]
+                        try:
+                            args = json.loads(fn["arguments"] or "{}")
+                            if not isinstance(args, dict):
+                                raise ValueError("arguments must be a JSON object")
+                        except ValueError as e:
+                            result = json.dumps({"error": f"invalid arguments: {e}"})
+                        else:
+                            result = await run_tool(fn["name"], args)
+                        conversation.append({
+                            "role": "tool",
+                            "tool_call_id": tc["id"],
+                            "content": result,
+                        })
                     continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data)
-                except ValueError:
-                    continue
-                if "error" in chunk:
-                    raise FlintError(f"Flint stopped with an error: {chunk['error']}")
-                for choice in chunk.get("choices", []):
-                    delta = choice.get("delta") or {}
-                    if delta.get("reasoning_content") and phase is None:
-                        phase = "thinking"
-                        await emit("thinking")
-                    text = delta.get("content")
-                    if text:
-                        if phase != "writing":
-                            phase = "writing"
-                            await emit("writing")
-                        answer.append(text)
-                        await emit("delta", text=text)
-        await self._set_state("ready")
-        text = "".join(answer).strip()
-        if not text:
-            raise FlintError(f"{model} on Minty gave an empty answer. Try again, or another mode.")
-        return text
+
+                text = raw_content.strip()
+                if not text:
+                    raise FlintError(
+                        f"{model} on Minty gave an empty answer. Try again, or another mode."
+                    )
+                if allow_tools:
+                    await emit("writing")
+                    for part in parts:
+                        await emit("delta", text=part)
+                return text
+        finally:
+            if self.state == "busy":
+                await self._set_state("ready")

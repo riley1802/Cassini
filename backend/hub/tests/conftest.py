@@ -79,6 +79,7 @@ class FakeFlint:
         self.chunk_delay = 0.01
         self.hold = None  # an asyncio.Event a chat waits on, to keep Flint busy
         self.requests = []
+        self.turns = []  # optional scripted replies: {"think": [...], "answer": [...], "tool_calls": [...]}
         self.key = "test-key"
         # PolyStrata (Dec 15 2026): /v1/status, one model loaded at a time,
         # and a request naming another model loads it first.
@@ -113,6 +114,10 @@ class FakeFlint:
                 return JSONResponse({"error": "bad key"}, 401)
             body = await request.json()
             self.requests.append(body)
+            turn = self.turns.pop(0) if body.get("max_tokens") != 1 and self.turns else None
+            think = turn.get("think", self.think) if turn else self.think
+            answer = turn.get("answer", self.answer) if turn else self.answer
+            tool_calls = turn.get("tool_calls") if turn else None
 
             async def stream():
                 if self.polystrata and body.get("model") != self.loaded:
@@ -124,12 +129,31 @@ class FakeFlint:
                     self.state = "ready"
                 if self.hold is not None:
                     await self.hold.wait()
-                for t in self.think:
+                for t in think:
                     yield _sse({"choices": [{"delta": {"reasoning_content": t}}]})
                     await asyncio.sleep(self.chunk_delay)
-                for t in self.answer:
+                for t in answer:
                     yield _sse({"choices": [{"delta": {"content": t}}]})
                     await asyncio.sleep(self.chunk_delay)
+                if tool_calls:
+                    for idx, tc in enumerate(tool_calls):
+                        fn = tc.get("function") or {}
+                        args = fn.get("arguments", "")
+                        mid = len(args) // 2
+                        yield _sse({"choices": [{"delta": {"tool_calls": [{
+                            "index": idx,
+                            "id": tc.get("id", f"call_{idx}"),
+                            "type": tc.get("type", "function"),
+                            "function": {"name": fn.get("name", ""), "arguments": args[:mid]},
+                        }]}}]})
+                        if args[mid:]:
+                            yield _sse({"choices": [{"delta": {"tool_calls": [{
+                                "index": idx,
+                                "function": {"arguments": args[mid:]},
+                            }]}}]})
+                    yield _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})
+                else:
+                    yield _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]})
                 yield "data: [DONE]\n\n"
 
             return StreamingResponse(stream(), media_type="text/event-stream")

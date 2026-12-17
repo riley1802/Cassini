@@ -39,6 +39,29 @@ MAX_SCHEDULE_DAYS = 62
 HISTORY_PAGE = 30  # messages per chat.history page unless the app asks for another size
 HISTORY_MAX = 100
 CONTEXT_MESSAGES = 40  # recent messages sent to Minty per reply
+SEARCH_HISTORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_history",
+        "description": (
+            "Search older chat messages, tasks, and schedule items by keyword. "
+            "Use this when Riley asks about past conversations, tasks, or scheduled items "
+            "not shown in the recent messages."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords to search for."},
+                "kind": {
+                    "type": "string",
+                    "enum": ["messages", "tasks", "schedule"],
+                    "description": "Optional filter: only search messages, tasks, or schedule.",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
 
 
 class Settings:
@@ -502,8 +525,23 @@ class Hub:
                     event["model"] = model
             await self.broadcast(event)
 
+        async def run_tool(name, args):
+            if name != "search_history":
+                return json.dumps({"error": f"unknown tool {name!r}"})
+            query = args.get("query")
+            if not isinstance(query, str) or not query.strip():
+                return json.dumps({"error": "query must be a non-empty string"})
+            kind = args.get("kind")
+            if kind is not None and kind not in db.SEARCH_KINDS:
+                return json.dumps({"error": f"kind must be one of {', '.join(db.SEARCH_KINDS)}"})
+            hits = await self.store.search(query, kind=kind, exclude_message_id=mid)
+            return json.dumps(hits)
+
         try:
-            answer = await self.flint.ask(messages, emit, priority=CHAT, model=model)
+            answer = await self.flint.ask(
+                messages, emit, priority=CHAT, model=model,
+                tools=[SEARCH_HISTORY_TOOL], run_tool=run_tool,
+            )
         except FlintError as e:
             if speech:
                 speech.hush()
