@@ -73,7 +73,7 @@ When a step needs a choice that isn't written in the job file or docs/build-plan
 ## Prompt for lane C (Cursor)
 
 ```
-You are building parts of Cassini across two repos: riley1802/Nix-forge (checkout ~/Nix-forge on the desktop) and riley1802/Cassini (checkout ~/duet-work/Cassini). Read Cassini's docs/build-plan/rules.md first; it wins over everything else. Then read docs/build-plan/lanes.md: you are lane C.
+You are building parts of Cassini across two repos: riley1802/Nix-forge (checkout ~/duet-work/Nix-forge on the desktop) and riley1802/Cassini (checkout ~/duet-work/Cassini). Read Cassini's docs/build-plan/rules.md first; it wins over everything else. Then read docs/build-plan/lanes.md: you are lane C.
 
 Part 1, Nix-forge (PRs into the staging branch, one PR per job, each with a concise section in master-user-guide.md and its own full guide in docs/, written in the same PR):
 1. Job 5 step 1 (docs/build-plan/jobs/05-knowledge-base.md): the embedding (harrier-oss-v1-0.6b, Q8 GGUF) and re-ranker (Qwen3-Reranker-0.6B) llama.cpp servers on the desktop CPU, tailnet only.
