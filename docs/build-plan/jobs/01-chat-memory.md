@@ -25,6 +25,13 @@ Tasks and Schedule are reached through a search tool the model calls.
   "Searching old messages" while the tool runs, and an answer that used old
   messages carries a small tag like "from Dec 3".
 - Later, not here: email search and notes search as their own separate tools.
+- If a model ignores `tool_calls` (12:49 PM, pick 1): still build the
+  40-message window (step 2), skip the search tool steps (3 to 5), and report
+  which model failed with its raw reply. Riley picks the fix from those
+  results. Don't build a workaround.
+- Where the tag goes (12:51 PM, pick 1): "from Dec 3" goes at the front of the
+  existing faded caption line under the reply (the `replySteps` line in
+  `ChatScreen.kt`), same size and color. No new UI piece.
 
 ## Where the code is
 
@@ -45,8 +52,8 @@ Tasks and Schedule are reached through a search tool the model calls.
    returns `tool_calls` for Qwen3.6, Qwen4 and Flint. How: a small script
    under `backend/hub/tools/` that sends one request with one dummy tool to
    each model and prints the raw reply. Check: paste the output in the PR. If
-   any model does not return `tool_calls`, stop and report which; that is a
-   question for Riley.
+   any model does not return `tool_calls`, do step 2 only, skip steps 3 to
+   5, and report which model failed (see Decided).
 2. **Window.** Replace `Store.history` use in `ask_flint` with a query that
    returns only the last 40 messages before `mid`, oldest first, done in SQL
    (`ORDER BY created_at DESC, id DESC LIMIT 40`, then reversed), not by
@@ -65,8 +72,9 @@ Tasks and Schedule are reached through a search tool the model calls.
 5. **Status line and citation.** While the tool runs, emit a `flint.stage`
    with stage `searching`; the app shows "Searching old messages". When the
    answer used tool results, the `chat.reply` carries the dates of the hits it
-   used, and the app shows a small "from Dec 3" tag (one date, or the oldest
-   if several). Update `PROTOCOL.md`. Check: hub pytest for the events, app
+   used, and the app puts "from Dec 3" (one date, or the oldest if several)
+   at the front of the existing `replySteps` caption line under the reply,
+   same style. Update `PROTOCOL.md`. Check: hub pytest for the events, app
    JVM test for the tag text, Compose test that the tag renders.
 
 ## Tests
@@ -82,5 +90,5 @@ Hub pytest and app JVM tests as in `rules.md`. Existing tests stay green.
 
 ## Open questions (ask Riley, don't pick)
 
-- If a model ignores `tool_calls` (step 1), what then.
-- How the citation tag looks beyond "from Dec 3": where on the message, size.
+- None left (settled Dec 17, 12:49-12:51 PM). If a new choice comes up while
+  building, stop and ask Riley.
