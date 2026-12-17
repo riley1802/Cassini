@@ -18,7 +18,8 @@ Tasks and Schedule are reached through a search tool the model calls.
   work" (11:27 AM).
 - Search method: "Both" (11:30 AM). Postgres keyword search now; meaning
   search with EmbeddingGemma-300m added later through the same tool, results
-  merged. Only keyword search is in this job.
+  merged. (1:44 PM: harrier-oss-v1-0.6b replaces EmbeddingGemma-300m; see
+  `05-knowledge-base.md`.) Only keyword search is in this job.
 - What it searches: "Chat plus data" (11:31 AM): chat messages, Tasks and
   Schedule.
 - What Riley sees: "Show and cite" (11:31 AM): the status line reads
@@ -83,7 +84,7 @@ Hub pytest and app JVM tests as in `rules.md`. Existing tests stay green.
 
 ## Not in this job
 
-- Meaning search (EmbeddingGemma) and its service.
+- Meaning search (Harrier, job 5) and its service.
 - Email search, notes search.
 - Any other tool (that's job 2).
 - The phone's own models (not in the app yet).

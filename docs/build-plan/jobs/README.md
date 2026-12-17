@@ -11,6 +11,9 @@ Build them in this order. Each one needs the ones above it merged.
 | 2 | `02-first-tools.md` | Tasks, Schedule, web search, save memory, problems file, time; changes shown with Undo |
 | 3 | `03-cassini-files.md` | System prompt in the repo; `user.md`, `soul.md`, `opinions.md` in the database with history |
 | 4 | `04-dreaming.md` | Nightly dreaming with Qwen3.6 updates those files; morning summary with Undo |
+| 5 | `05-knowledge-base.md` | Saved web lookups as files; Harrier embeddings, Qwen3 re-ranker, `search_knowledge` |
+| 6 | `06-vision-and-documents.md` | Pictures to Qwen4/Qwen3.6; MiniCPM-OCR document flow saved into the knowledge base |
+| 7 | `07-email.md` | Local copy of all mail, search, triage notifications, attachments, drafts on request |
 
 Every job file has the same parts: Goal, Decided (Riley's words, dated),
 Where the code is, Steps (each with why and how to check it), Tests, Not in

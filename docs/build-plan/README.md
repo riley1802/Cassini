@@ -16,7 +16,7 @@ Riley's decisions; anything he hasn't decided is marked **OPEN**.
 | [roadmap.md](roadmap.md) | The next pieces, in order, each with what "done" means |
 | [open-picks.md](open-picks.md) | Riley's undecided choices; stop and ask at each one |
 | [decisions.md](decisions.md) | Choices he made since Dec 8, with his words |
-| [jobs/](jobs/README.md) | One plan per file, ready to hand to an agent (Dec 17: chat memory, first tools, Cassini's files, dreaming) |
+| [jobs/](jobs/README.md) | One plan per file, ready to hand to an agent (Dec 17: chat memory, first tools, Cassini's files, dreaming, knowledge base, vision and documents, email) |
 | [brain-dump.md](brain-dump.md) | The brain-dump flow: record in the app, a daily hub job processes it |
 
 Older context lives in [`../plan/cassini-plan.md`](../plan/cassini-plan.md)
