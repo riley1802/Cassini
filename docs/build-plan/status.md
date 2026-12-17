@@ -1,16 +1,17 @@
-# Cassini: what exists (as of Dec 8 2026)
+# Cassini: what exists (as of Dec 17 2026)
 
-Checked against this repo's `main` (66bb1d0) and Nix-forge's `main` on
-Dec 8 2026. Recheck before you rely on any line here: things move.
+Updated Dec 17 2026 against this repo's `main` (a5de653), the Dec 17
+deploy of Nix-forge `main` (ef9f191) and Riley's own checks on the Fold.
+Lines not changed since Dec 8 are marked (Dec 8). Recheck before you rely on any line here: things move.
 
 ## The app (`app/`)
 
 Kotlin + Jetpack Compose. Package `dev.riley.cassini`, minSdk 31,
-targetSdk 36, compileSdk 37. `versionName` 0.3.0 (code 6).
+targetSdk 36, compileSdk 37. `versionName` 0.4.1 (code 10).
 
 | Piece | State |
 |---|---|
-| Screens | Chat (with voice orb), Tasks, Make, Schedule; drawer, sessions sheet, settings sheet. Look as Riley picked it (`docs/app-design.md`). |
+| Screens | Chat (no orb since #29: talk is the message-box mic, with mute/talk/end in the call row), Tasks, Make, Schedule; drawer, sessions sheet, settings sheet. Look as Riley picked it (`docs/app-design.md`). |
 | Add to chat | Camera, photos and files work: picks are copied into app storage and sent with the message. No storage or camera permissions. |
 | Sign-in | First PIN, PIN, passkey (Credential Manager), lockout handling, resume token kept in memory only. The whole app sits behind sign-in. |
 | Hub connection | One WebSocket to the hub (`data/hub`), typed chat through the hub. Messages the router sends to the phone get an honest note: the phone models aren't in the app yet. |
@@ -20,11 +21,12 @@ targetSdk 36, compileSdk 37. `versionName` 0.3.0 (code 6).
 | Make | Sample data only. |
 | Settings | Groups: Account, Devices, Notifications, Voice, Flint's tools (an on/off switch per tool: web search, files and notes, homelab control, email search and read), Privacy, then Sign out. No Usage row. The switches are saved in the app only; nothing reads them yet. |
 | Channels | Every chat and message carries a channel id; only "Everything" exists. |
-| Voice | The orb and the "Voice · 4:12" pill are UI only. No audio yet. |
+| Voice | Tap to talk works end to end (#21, #26): audio streams to the hub's Nemotron speech-to-text, live words show while he talks, the text sends right away, and the reply is spoken sentence by sentence. A tap during a spoken reply stops it and listens. Riley tested the voice-jam fix on the Fold Dec 17: "they both work". Not yet seen on the Fold: the talk button during a spoken reply. The voice pill fits the 360 dp cover screen. |
+| Chat | Markdown in replies, a status line per reply (#19), a hub connection dot banner (blue, then rose after 1 s, red after 3 s; rose and red not seen on the Fold yet), and pull down to load older messages from the hub (#28; tested by Riley Dec 17). |
 | Phone models | Not in the app. |
-| Brain dump | Nothing yet. See `brain-dump.md`. |
+| Brain dump | Nothing built; every detail decided. See `brain-dump.md`. |
 
-Tests: 106 JVM unit tests on `main` (last counted Dec 4). On-device Compose
+Tests: 146 JVM unit tests and 107 hub pytest tests on `main` (counted by `@Test` and `def test_` lines Dec 17, not run). On-device Compose
 tests in `app/src/androidTest` compile in CI; they have not been run on a
 device or emulator by an agent yet.
 
@@ -33,47 +35,42 @@ device or emulator by an agent yet.
 - `.github/workflows/build.yml` builds every push unsigned and runs the unit
   tests. When `main` has a `versionName` with no release yet, the desktop
   runner signs it and publishes GitHub Release `v<version>`.
-- The only release is **v0.3.0** (Dec 2). It has **no sign-in and no hub
-  connection**: everything since (PRs 1 to 8) is unreleased. Riley has v0.3.0
-  on his Fold.
+- Latest release: **v0.4.1** (Dec 17), installed on the Fold Dec 17 (signed
+  release, sign-in checked by Riley: "looks good").
 - Next release happens when Riley says to raise the version. Agents don't.
 
 ## The backend (`backend/`)
 
 | Folder | What | State |
 |---|---|---|
-| `hub/` | FastAPI async + Postgres/pgvector. Sign-in, chat, the queue to Flint with its loading stages, Tasks, Schedule. Protocol in `hub/PROTOCOL.md`. | Code and tests here (all passing in CI on `main`). |
-| `router/` | SetFit (mpnet) message router: phone model or Flint. | Code here. |
-| `voice/` | Chatterbox Turbo text-to-speech with Cassini's voice sample. | Code here. |
+| `hub/` | FastAPI async + Postgres/pgvector. Sign-in, chat, chat history, the queue to Minty's models with loading stages, Tasks, Schedule, voice. Protocol in `hub/PROTOCOL.md`. | Live on the desktop. |
+| `router/` | SetFit (mpnet) message router: phone model or Minty. | Code here. |
+| `voice/` | Chatterbox Turbo text-to-speech with Cassini's voice sample. | Live (spoken replies). |
 
-**Important:** the desktop does not run this repo's backend yet. Nix-forge
-still builds the hub from its own older copy in
-`modules/services/jarvis-hub/`, which has no `schedule.py` and no Tasks or
-Schedule handlers. So Tasks and Schedule only work against a hub built from
-this repo (tests), not against the live hub. Switching Nix-forge to pin this
-repo is roadmap step 1, and it waits on an open pick (how Nix-forge reads
-this private repo).
+### Live on the desktop (checked Dec 17)
 
-### Live on the desktop (checked Dec 4)
-
-- Hub at `wss://nixos.taile9f484.ts.net:8443/v1/ws` (tailnet only),
-  `/v1/health` returns 200. Flint reports `not_configured`: the live hub has
-  no Flint address set.
-- Passkey file: Funnel serves only `/.well-known/assetlinks.json` (443 to
-  127.0.0.1:8097), with the package `dev.riley.cassini` and the release key's
-  fingerprint. A guard turns Funnel off if that file isn't what's served.
-- Postgres with pgvector, the release signing key and the signing runner.
+- The desktop runs this repo's backend: Nix-forge pins it (#126 deployed Dec 17
+  at ef9f191; "Deployed; system matches; no failed units").
+- Hub at `wss://nixos.taile9f484.ts.net:8443/v1/ws` (tailnet only); health ok,
+  `jarvis-hub` and `nemotron-speech` active.
+- Speech-to-text: Nemotron Speech Streaming EN 0.6B under NeMo 3.0.0 on the
+  RTX 3050, fp32, 3 GB cap, service `nemotron-speech` on port 8089.
+- When the app signs in, the hub asks PolyStrata to load Auto's model (#20),
+  skipped if another model is already loaded.
+- Passkey file on Funnel, Postgres with pgvector, the release signing key and
+  the signing runner (Dec 8).
 
 ## Models (Minty, PolyStrata)
 
 PolyStrata on Minty (port 8090, tailnet) serves an OpenAI-compatible API and
-loads one model at a time: Qwen4-35B-A3B (coding; 256K, 512K and 1M
-variants), Qwen3.6-35B-A3B (prose, image input, 128K), and Flint. Riley kept
-Flint as an option on Dec 5. Which of these the hub calls is an open pick.
+loads one model at a time: Qwen4-35B-A3B (coding), Qwen3.6-35B-A3B (prose,
+images, 128K) and Flint. The hub uses one model per chat mode (#16); Auto
+uses Qwen3.6. Phone models picked but not in the app: Fast LFM3-1.7B, Smart
+Nanbeige4.3-3B (Dec 15).
 
-## The overnight build agent (the agent reading this)
+## Builders
 
-Riley's picks so far (Dec 7 to 8): Qwen Code on Minty; a systemd timer on
-Minty starts it; Qwen4 at 512K for building; after each task, Qwen3.6 at 128K
-reads the run's log and result files and writes that task's report for
-Riley. The timer itself is not built yet (Dec 8).
+The overnight build agent (Qwen Code on Minty) is **off** since Dec 16, at
+Riley's ask. From Dec 17 he plans by day and builds by night himself, with
+his local models on Minty and Gemini CLI. The guides in this folder apply to
+any agent he hands a plan to.

@@ -2,9 +2,9 @@
 
 Cassini is Riley's own assistant: an Android app (this repo's `app/`) talking
 to a hub on his NixOS desktop (`backend/`). From Dec 7 2026 it is built by
-his overnight build agent, Qwen Code on Minty, running Qwen4 at 512K
-context. Riley's words (Dec 7): "dont start cassini, i want that to be done
-on the overnight build agent".
+his overnight build agent, Qwen Code on Minty. That agent is off since
+Dec 16; from Dec 17 Riley builds himself with local models on Minty and
+Gemini CLI, handing an agent one plan at a time.
 
 This folder is the agent's brief. Everything in it was written down from
 Riley's decisions; anything he hasn't decided is marked **OPEN**.
@@ -15,6 +15,7 @@ Riley's decisions; anything he hasn't decided is marked **OPEN**.
 | [status.md](status.md) | What exists today, and what is live vs only in the repo |
 | [roadmap.md](roadmap.md) | The next pieces, in order, each with what "done" means |
 | [open-picks.md](open-picks.md) | Riley's undecided choices; stop and ask at each one |
+| [decisions.md](decisions.md) | Choices he made since Dec 8, with his words |
 | [brain-dump.md](brain-dump.md) | The brain-dump flow: record in the app, a daily hub job processes it |
 
 Older context lives in [`../plan/cassini-plan.md`](../plan/cassini-plan.md)

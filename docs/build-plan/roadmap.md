@@ -13,6 +13,7 @@ which first only if it matters.
 ## Section 1: hub, typed chat, sign-in, phone models
 
 ### 1.1 Desktop runs this repo's backend
+- **Status: DONE (Nix-forge #118, #126; deployed Dec 17).**
 - What: Nix-forge stops building its own copy of the hub, router and voice
   and pins this repo instead, in one Nix-forge PR. The same PR sets the
   hub's `JARVIS_SCHEDULE_TIMERS` (JSON list of `{unit, label, on_calendar}`
@@ -25,11 +26,13 @@ which first only if it matters.
   repo), and Riley merges Nix-forge PRs.
 
 ### 1.2 A signed release with sign-in
+- **Status: DONE (v0.4.1 on the Fold Dec 17).**
 - What: raise `versionName` so the desktop signs a release with PRs 1 to 8
   in it. Then Riley installs it, sets his first PIN and adds a passkey.
 - Waits: Riley says when. Agents never raise the version.
 
 ### 1.3 The hub talks to a real model
+- **Status: DONE (#16: one model per chat mode through PolyStrata).**
 - What: the live hub reports Flint `not_configured`. Point it at a model
   served by PolyStrata on Minty, so typed chat gets real answers with the
   real loading stages and the queued state (plan items 10 and 17).
@@ -37,6 +40,7 @@ which first only if it matters.
   agent).
 
 ### 1.4 Speed check
+- **Status: NOT CONFIRMED. `backend/hub/tests/test_speed.py` exists; no real numbers recorded in this folder.**
 - What: the plan says that once the hub is built, run a profiler on it and
   fix any slow part. The target is Riley's: open the app and know "within
   200 milliseconds" that it's connected and the model is ready. Measure
@@ -45,6 +49,7 @@ which first only if it matters.
 - Can start alone: yes, against a local hub in tests. Report real numbers.
 
 ### 1.5 Both phone models
+- **Status: UNBLOCKED for the Fold test (decisions.md, pick 4). Smart is now Nanbeige4.3-3B, not Spark-X2.6-4B.**
 - What: LFM3-1.7B (fast) and Spark-X2.6-4B (smart) on the phone. Each chat
   has a switch: Auto (the desktop router picks; default for new chats),
   Fast, Smart, Flint. When the desktop can't be reached, the phone model
@@ -57,6 +62,7 @@ which first only if it matters.
 ## Section 2: voice end to end and real data
 
 ### 2.1 Agent tasks
+- **Status: UNBLOCKED (decisions.md, pick 3).**
 - What: plan item 15. When Cassini sends work off, it shows a line in chat
   and a task in Tasks that can be expanded to see what the agent did. The
   hub already has a `task_events` table (added, status, deleted) but no
@@ -64,12 +70,14 @@ which first only if it matters.
 - Waits: pick 3 (what counts as Cassini starting work).
 
 ### 2.2 Brain dump
+- **Status: UNBLOCKED: all details decided in `brain-dump.md`; confirm where the long-press lives now the orb is gone.**
 - What: a record button in the app; dumps go to the hub; a daily hub job
   turns them into plans. See `brain-dump.md`.
 - Waits: pick 5. The shape is decided, but every piece needs at least one
   open detail first.
 
 ### 2.3 Voice end to end
+- **Status: TAP TO TALK DONE (#21, #26). Wake word and resume card not started.**
 - What: plan item 14. Tap to talk; audio streams to the desktop's live
   speech-to-text (Nemotron Streaming); the reply is spoken with Chatterbox
   Turbo (`backend/voice`); whichever device was tapped last gets the mic and
@@ -84,9 +92,40 @@ which first only if it matters.
   pick 6 (how the agent tests on a real device) before claiming it works.
 
 ### 2.4 Make with real data
+- **Status: UNBLOCKED (decisions.md, pick 7: Cassini's creations + saved prompts).**
 - What: the Make tab is sample data. What it should hold for real isn't
   decided.
 - Waits: pick 7.
+
+## Section 3: Cassini as one brain (decided Dec 16; see `decisions.md`)
+
+Order inside this section is not decided. Ask Riley.
+
+### 3.1 Central model queue in the hub
+- What: every job that wants a Minty model asks the hub's queue first;
+  one job at a time, grouped by model; his live chat always first.
+- Can start: yes. Widen `backend/hub/hub/flint.py`.
+
+### 3.2 Problems file (self-fix loop)
+- What: a complaint about Cassini goes to a problems file; Cassini asks
+  "Want me to fix this tonight?"; his yes files that night's job; the PR
+  waits for "merge".
+- Can start: mostly. Which agent does the night fix is open now that the
+  overnight agent is off.
+
+### 3.3 Cassini's character
+- What: one consistent personality and voice that knows him, used by every
+  job.
+- Waits: nothing written down yet about what the character is. Ask Riley.
+
+### 3.4 Always-on connection
+- What: foreground service with a permanent notification keeps the hub
+  connection over Tailscale; notification-only token (decisions.md, pick 12).
+- Can start: yes. Measure the Fold battery cost and report it.
+
+### 3.5 Rename Jarvis to Cassini everywhere
+- What: draft PR #23's plan.
+- Waits: Riley said "Nothing now" (Dec 17); open details inside it.
 
 ## Later plan items (not started; each needs Riley's go)
 
