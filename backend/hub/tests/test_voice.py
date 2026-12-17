@@ -64,6 +64,8 @@ class FakeSTT:
 
     def __init__(self):
         self.mode = "ok"  # ok | busy | empty
+        self.strict = False  # one stream at a time, like the real service
+        self.open = 0  # streams open right now
         self.partial = "what time"
         self.final = "What time is it?"
         self.packets = []
@@ -74,38 +76,45 @@ class FakeSTT:
         @app.websocket("/v1/audio/transcriptions/realtime")
         async def realtime(ws: WebSocket):
             await ws.accept()
-            if self.mode == "busy":
+            if self.mode == "busy" or (self.strict and self.open):
                 await ws.send_json({"type": "error", "error": "busy"})
                 await ws.close()
                 return
+            self.open += 1
             try:
-                start = await ws.receive_json()
+                await self._serve(ws)
+            finally:
+                self.open -= 1
+
+    async def _serve(self, ws):
+        try:
+            start = await ws.receive_json()
+        except Exception:  # noqa: BLE001
+            return
+        self.starts.append(start)
+        sent_partial = False
+        while True:
+            try:
+                msg = await ws.receive()
             except Exception:  # noqa: BLE001
                 return
-            self.starts.append(start)
-            sent_partial = False
-            while True:
-                try:
-                    msg = await ws.receive()
-                except Exception:  # noqa: BLE001
+            if msg["type"] == "websocket.disconnect":
+                return
+            if msg.get("bytes") is not None:
+                self.packets.append(bytes(msg["bytes"]))
+                if not sent_partial:
+                    sent_partial = True
+                    await ws.send_json({"type": "partial", "text": self.partial})
+                    await ws.send_json({"type": "partial", "text": self.partial + " is"})
+            elif msg.get("text"):
+                ctrl = json.loads(msg["text"])
+                if ctrl.get("type") != "stop":
+                    await ws.send_json({"type": "error", "error": "bad control"})
                     return
-                if msg["type"] == "websocket.disconnect":
-                    return
-                if msg.get("bytes") is not None:
-                    self.packets.append(bytes(msg["bytes"]))
-                    if not sent_partial:
-                        sent_partial = True
-                        await ws.send_json({"type": "partial", "text": self.partial})
-                        await ws.send_json({"type": "partial", "text": self.partial + " is"})
-                elif msg.get("text"):
-                    ctrl = json.loads(msg["text"])
-                    if ctrl.get("type") != "stop":
-                        await ws.send_json({"type": "error", "error": "bad control"})
-                        return
-                    text = "" if self.mode == "empty" else self.final
-                    await ws.send_json({"type": "final", "text": text})
-                    await ws.close()
-                    return
+                text = "" if self.mode == "empty" else self.final
+                await ws.send_json({"type": "final", "text": text})
+                await ws.close()
+                return
 
 
 class FakeTTS:
@@ -423,3 +432,91 @@ async def test_a_code_block_is_not_read_aloud(voice):
         await gather(ws, _done)
     assert voice.tts.calls == ["See this.", CODE_NOTE, "Done."]
     assert all("print" not in call for call in voice.tts.calls)
+
+
+# ------------------------------------------- the speech stream is never left held
+
+
+async def _stt_closed(voice, timeout=3.0):
+    """True once the fake speech service has no stream open."""
+    deadline = time.monotonic() + timeout
+    while voice.stt.open and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    return voice.stt.open == 0
+
+
+async def _sign_in(voice, ws):
+    assert (await recv(ws))["type"] == "ready"
+    await ws.send(json.dumps({"type": "auth.pin", "pin": voice.pin}))
+    assert (await recv(ws))["type"] == "auth.ok"
+
+
+async def _fresh_stream_works(voice, ws):
+    cid = await stream(ws)
+    seen = await gather(ws, lambda s: any(
+        e["type"] == "voice.final" and e["client_id"] == cid for e in s) and _done(s))
+    assert not [e for e in seen if e["type"] == "voice.error" and e.get("client_id") == cid]
+    says_ok(seen)
+
+
+async def test_start_spam_cannot_hold_the_speech_stream(voice):
+    """Taps that open a stream and never send a stop used to leave it open for good:
+    the next start replaced the turn without closing the old stream, and the real
+    service takes one stream at a time."""
+    from websockets.asyncio.client import connect
+    voice.stt.strict = True
+    async with connect(voice.url) as ws:
+        await _sign_in(voice, ws)
+        for i in range(8):
+            await ws.send(json.dumps({"type": "voice.start", "client_id": f"spam-{i}", "mode": "flint"}))
+            await asyncio.sleep(0.05)
+        await _fresh_stream_works(voice, ws)
+    assert await _stt_closed(voice)
+
+
+async def test_start_stop_spam_cannot_hold_the_speech_stream(voice):
+    from websockets.asyncio.client import connect
+    voice.stt.strict = True
+    voice.stt.mode = "empty"  # the flaps hear nothing, so they send no chat
+    async with connect(voice.url) as ws:
+        await _sign_in(voice, ws)
+        for i in range(6):
+            await stream(ws, packets=(), client_id=f"flap-{i}")
+            await asyncio.sleep(0.03)
+        await asyncio.sleep(0.3)
+        voice.stt.mode = "ok"
+        await _fresh_stream_works(voice, ws)
+    assert await _stt_closed(voice)
+
+
+async def test_a_disconnect_frees_the_speech_stream(voice):
+    from websockets.asyncio.client import connect
+    voice.stt.strict = True
+    async with connect(voice.url) as ws:
+        await _sign_in(voice, ws)
+        for i in range(3):
+            await ws.send(json.dumps({"type": "voice.start", "client_id": f"drop-{i}", "mode": "flint"}))
+            await asyncio.sleep(0.05)
+        await ws.send(b"\x01\x02")
+        await gather(ws, lambda seen: any(e["type"] == "voice.partial" for e in seen))
+    assert await _stt_closed(voice)
+    async with connect(voice.url) as ws:
+        await _sign_in(voice, ws)
+        await _fresh_stream_works(voice, ws)
+
+
+async def test_a_stream_that_gets_no_audio_is_given_up(voice, monkeypatch):
+    """A safety net: even with no new tap and no disconnect, a stream that hears
+    nothing is closed, so one dead turn can't block speech for everyone."""
+    from websockets.asyncio.client import connect
+    from hub import voice as voice_module
+    monkeypatch.setattr(voice_module, "AUDIO_IDLE", 0.4)
+    voice.stt.strict = True
+    async with connect(voice.url) as ws:
+        await _sign_in(voice, ws)
+        await ws.send(json.dumps({"type": "voice.start", "client_id": "quiet", "mode": "flint"}))
+        seen = await gather(ws, lambda s: any(e["type"] == "voice.error" for e in s))
+        err = next(e for e in seen if e["type"] == "voice.error")
+        assert err["client_id"] == "quiet" and err["reason"] == "empty"
+        assert await _stt_closed(voice)
+        await _fresh_stream_works(voice, ws)
