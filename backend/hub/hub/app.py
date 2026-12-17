@@ -525,6 +525,8 @@ class Hub:
                     event["model"] = model
             await self.broadcast(event)
 
+        used_dates = set()
+
         async def run_tool(name, args):
             if name != "search_history":
                 return json.dumps({"error": f"unknown tool {name!r}"})
@@ -534,7 +536,9 @@ class Hub:
             kind = args.get("kind")
             if kind is not None and kind not in db.SEARCH_KINDS:
                 return json.dumps({"error": f"kind must be one of {', '.join(db.SEARCH_KINDS)}"})
+            await emit("searching")
             hits = await self.store.search(query, kind=kind, exclude_message_id=mid)
+            used_dates.update(h["date"] for h in hits if h.get("date"))
             return json.dumps(hits)
 
         try:
@@ -555,6 +559,8 @@ class Hub:
                  "message_id": str(rid), "author": "flint", "text": answer}
         if model:
             reply["model"] = model
+        if used_dates:
+            reply["dates"] = sorted(used_dates)
         await self.broadcast(reply)
 
     async def phone_reply(self, msg):

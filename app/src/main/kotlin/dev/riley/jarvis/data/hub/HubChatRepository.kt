@@ -192,7 +192,14 @@ class HubChatRepository(
             is HubIn.ChatReply -> {
                 shownIds += frame.messageId
                 val channel = channelOf[frame.replyTo] ?: return
-                upsertReply(frame.replyTo, channel) { it.copy(text = frame.text, pending = false, steps = closeSteps(it.steps, now())) }
+                upsertReply(frame.replyTo, channel) {
+                    it.copy(
+                        text = frame.text,
+                        pending = false,
+                        steps = closeSteps(it.steps, now()),
+                        sourceDates = frame.dates,
+                    )
+                }
             }
             is HubIn.VoiceFinal -> {
                 if (frame.text.isBlank()) return
@@ -250,6 +257,7 @@ class HubChatRepository(
             "loading" -> "Loading model"
             "ready" -> "Ready"
             "thinking" -> "Thinking"
+            "searching" -> "Searching old messages"
             else -> stage.replace('_', ' ').replaceFirstChar { it.uppercase() }
         }
     }

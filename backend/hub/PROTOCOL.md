@@ -125,7 +125,7 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `chat.message` | as `chat.ack` plus `text` | another device sent a message |
 | `flint.stage` | `message_id`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |
 | `chat.delta` | `message_id`, `text` | the next piece of Flint's answer |
-| `chat.reply` | `chat_id`, `reply_to`, `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`), `text`, `model` (the model on Minty that wrote it, when the mode names one) | a finished answer, to every connected device |
+| `chat.reply` | `chat_id`, `reply_to`, `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any) | a finished answer, to every connected device |
 | `chat.mode` | `chat_id`, `mode` | a chat's switch changed |
 | `flint.state` | `state` | Flint's state changed |
 | `chat.error` | `text`, and `client_id` or `message_id`, `chat_id` | something went wrong; `text` is written to be shown to Riley as is |
@@ -151,6 +151,7 @@ In order, each one only when the hub saw it happen:
 | `loading` | llama-server said the model was asleep or still loading | Loading model |
 | `ready` | the first piece of the answer arrived | Ready |
 | `thinking` | Flint is reasoning (the reasoning text isn't sent) | Thinking |
+| `searching` | Flint called `search_history` and the hub is searching | Searching old messages |
 | `writing` | Flint is writing; `chat.delta` follows | (the text itself) |
 
 When Flint is already loaded, `loading` is skipped. If Minty doesn't

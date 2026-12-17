@@ -181,4 +181,18 @@ class HubProtocolTest {
         assertEquals("c-1", withBoth.getString("before"))
         assertEquals(30, withBoth.getInt("limit"))
     }
+
+    @Test
+    fun readsChatReplyDatesWhenPresent() {
+        val cited = HubIn.parse(
+            """{"type":"chat.reply","chat_id":"c","reply_to":"m","message_id":"r","author":"flint",
+                "text":"On Dec 3.","dates":["2026-12-03","2026-12-08"]}""",
+        ) as HubIn.ChatReply
+        assertEquals(listOf("2026-12-03", "2026-12-08"), cited.dates)
+
+        val plain = HubIn.parse(
+            """{"type":"chat.reply","chat_id":"c","reply_to":"m","message_id":"r","author":"flint","text":"Hi."}""",
+        ) as HubIn.ChatReply
+        assertEquals(emptyList<String>(), plain.dates)
+    }
 }

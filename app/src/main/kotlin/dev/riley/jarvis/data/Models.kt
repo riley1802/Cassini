@@ -1,5 +1,9 @@
 package dev.riley.jarvis.data
 
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
 /** Plain data the UI renders. No Android types, so a real backend can fill them later. */
 
 enum class Author { User, Jarvis }
@@ -17,6 +21,8 @@ data class ChatMessage(
     val pending: Boolean = false,
     /** The stages this reply went through, with times, for the status line above and under it. */
     val steps: List<ReplyStep> = emptyList(),
+    /** ISO dates (YYYY-MM-DD) of old items used to answer this reply, if the search tool found hits. */
+    val sourceDates: List<String> = emptyList(),
 )
 
 /** One stage of a reply ("Loading model"), from when the hub reported it to when the next began. */
@@ -38,6 +44,16 @@ object ReplySteps {
         .filter { it.endedAt != null && it.endedAt - it.startedAt >= 500 }
         .joinToString(" · ") { "${it.label} ${seconds(it.endedAt!! - it.startedAt)}" }
         .ifEmpty { null }
+
+    /** "from Dec 3" for the oldest valid ISO date in [dates], or null when none. */
+    fun sourceTag(dates: List<String>, locale: Locale = Locale.US): String? {
+        val oldest = dates.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.minOrNull() ?: return null
+        return "from ${oldest.format(DateTimeFormatter.ofPattern("MMM d", locale))}"
+    }
+
+    /** Caption under a finished reply: optional source date tag at the front, then stage times. */
+    fun caption(steps: List<ReplyStep>, dates: List<String> = emptyList(), locale: Locale = Locale.US): String? =
+        listOfNotNull(sourceTag(dates, locale), summary(steps)).joinToString(" · ").ifEmpty { null }
 
     /** Whole seconds, rounded, never below 1 s once shown. */
     fun seconds(ms: Long): String = "${maxOf(1L, (ms + 500) / 1000)} s"
