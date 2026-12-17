@@ -252,4 +252,6 @@ and drops sentences still queued. The text reply keeps going.
 | speech-to-text is busy (`error: busy`) | `voice.error` `reason: busy` | nothing |
 | speech-to-text is down, not ready, or no final within 10 s | `voice.error` `reason: stt_down` | nothing |
 | the final text is empty | `voice.error` `reason: empty` | nothing |
+| no audio packet for 20 s after `voice.start` | `voice.error` `reason: empty`, and the hub closes its speech-to-text stream | nothing |
+| a second `voice.start` or `voice.clip` on the connection, or the connection closing, before `voice.stop` | the earlier turn is ended and its speech-to-text stream closed | nothing |
 | the voice service is down or refuses a sentence | the text reply as usual (`chat.delta` / `chat.reply`), and `voice.error` `reason: tts_down` once | the reply is stored and sent |
