@@ -22,6 +22,7 @@ from . import db
 log = logging.getLogger("hub.voice")
 
 FINAL_WAIT = 10.0  # seconds to wait for speech-to-text's final after stop
+AUDIO_IDLE = 20.0  # seconds with no packet before an open stream is given up; the phone sends one every 20 ms
 MAX_PACKETS = 30_000
 MAX_PACKET = 64 * 1024
 MAX_AUDIO = 8 * 1024 * 1024
@@ -239,7 +240,11 @@ class _Speech:
 class Voice:
     def __init__(self, hub):
         self.hub = hub
-        self.turns = {}  # conn -> _Turn
+        self.turns = {}  # conn -> its latest _Turn
+        # Every turn whose task is still running, including one a newer start replaced
+        # in self.turns. Each holds a stream open on speech-to-text, which takes one at
+        # a time, so none may be forgotten while it runs.
+        self.live = set()
         self.speeches = set()
         # Per signed-in session (the resume token): the connection that last
         # took the mic. latest is the token that tapped most recently, so a
@@ -266,9 +271,9 @@ class Voice:
             self.by_token.pop(token, None)
             if self.latest == token:
                 self.latest = None
-        turn = self.turns.get(conn)
-        if turn and not turn.stopping and turn.task and not turn.task.done():
-            turn.task.cancel()
+        for turn in list(self.live):
+            if turn.conn is conn and not turn.stopping and turn.task and not turn.task.done():
+                turn.task.cancel()
 
     def drop_token(self, token):
         if token and self.by_token.get(token) is not None and self.latest == token:
@@ -284,7 +289,7 @@ class Voice:
         return self.armed.pop(str(message_id), None)
 
     async def shutdown(self):
-        for turn in list(self.turns.values()):
+        for turn in list(self.live):
             if turn.task and not turn.task.done():
                 turn.task.cancel()
         for speech in list(self.speeches):
@@ -298,9 +303,9 @@ class Voice:
             return
         self.claim(conn)
         await self._cancel_others(conn)
+        await self._supersede(conn)
         turn = _Turn(conn, client_id, chat_id, mode)
-        self.turns[conn] = turn
-        turn.task = asyncio.create_task(self._run(turn, packets=None))
+        self._begin(turn, packets=None)
 
     async def stop(self, conn, msg):
         client_id = _client(msg)
@@ -319,10 +324,10 @@ class Voice:
             return
         self.claim(conn)
         await self._cancel_others(conn)
+        await self._supersede(conn)
         turn = _Turn(conn, client_id, chat_id, mode)
         turn.stopping = True
-        self.turns[conn] = turn
-        turn.task = asyncio.create_task(self._run(turn, packets=packets))
+        self._begin(turn, packets=packets)
 
     async def hush(self, _conn):
         """Stop speaking the reply. The text keeps going."""
@@ -337,17 +342,35 @@ class Voice:
 
     # --------------------------------------------------------- one turn
 
+    def _begin(self, turn, packets):
+        self.turns[turn.conn] = turn
+        self.live.add(turn)
+        turn.task = asyncio.create_task(self._run(turn, packets=packets))
+
+    async def _cancel_turn(self, turn):
+        """Stop a turn and wait until its speech-to-text stream is closed."""
+        if turn.task and not turn.task.done():
+            turn.task.cancel()
+            try:
+                await turn.task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        self.live.discard(turn)
+        if self.turns.get(turn.conn) is turn:
+            self.turns.pop(turn.conn, None)
+
     async def _cancel_others(self, keep):
-        for conn, turn in list(self.turns.items()):
-            if conn is keep:
-                continue
-            if turn.task and not turn.task.done():
-                turn.task.cancel()
-                try:
-                    await turn.task
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                    pass
-            self.turns.pop(conn, None)
+        for turn in list(self.live):
+            if turn.conn is not keep:
+                await self._cancel_turn(turn)
+
+    async def _supersede(self, conn):
+        """A new tap replaces this connection's turn that never got its stop: close its
+        stream first, so the new turn can open one. A turn that was stopped is finishing
+        its own words (FINAL_WAIT at most), so it is left to finish."""
+        for turn in list(self.live):
+            if turn.conn is conn and not turn.stopping:
+                await self._cancel_turn(turn)
 
     async def _replay_duplicate(self, conn, client_id, mode):
         old = await self.hub.store.find_client_message(client_id)
@@ -376,6 +399,7 @@ class Voice:
             log.exception("voice turn failed")
             await self._fail(turn, "stt_down")
         finally:
+            self.live.discard(turn)
             if self.turns.get(turn.conn) is turn:
                 self.turns.pop(turn.conn, None)
 
@@ -400,6 +424,9 @@ class Voice:
                     item = await self._next_audio(turn)
                     if item == "fail":
                         await self._fail(turn, turn.problem or "stt_down")
+                        return
+                    if item == "idle":
+                        await self._fail(turn, "empty")
                         return
                     if item is None:
                         break
@@ -475,12 +502,15 @@ class Voice:
     async def _next_audio(self, turn):
         get = asyncio.create_task(turn.audio.get())
         fail = asyncio.create_task(turn.failed.wait())
-        done, _pending = await asyncio.wait({get, fail}, return_when=asyncio.FIRST_COMPLETED)
+        done, _pending = await asyncio.wait(
+            {get, fail}, timeout=AUDIO_IDLE, return_when=asyncio.FIRST_COMPLETED,
+        )
         if get in done:
             fail.cancel()
             return get.result()
         get.cancel()
-        return "fail"
+        fail.cancel()
+        return "fail" if fail in done else "idle"
 
     async def _read_stt(self, turn, stt):
         try:
