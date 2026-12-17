@@ -90,6 +90,7 @@ switches. An answer with no text is sent as `chat.error`.
 | type | fields | meaning |
 |---|---|---|
 | `chat.send` | `client_id` (the app's own id for this message, for resends), `text`, optional `chat_id` (omit for a new chat), optional `mode` | one of Riley's messages |
+| `chat.history` | optional `before`, optional `limit` (1 to 100, default 30), optional `id` | a page of older messages, answered with `chat.history`. `before` is a time with a zone ("2026-12-17T01:02:03Z": where the app's own list starts) or the `next` of an earlier page. Without it, the newest messages come back |
 | `chat.mode` | `chat_id`, `mode` | the per-chat switch |
 | `phone.reply` | `reply_to` (the hub's id of Riley's message), `model` (`fast`/`smart`), `text` | the phone model's answer |
 | `tasks.list` | | answered with `tasks` |
@@ -119,6 +120,7 @@ connection) is safe: the hub answers the same `chat.ack` with
 
 | type | fields | meaning |
 |---|---|---|
+| `chat.history` | `messages` (oldest first: `id`, `chat_id`, `author`, `text`, `at`), `next` (pass it as `before` for the page before; null when there is nothing older), `id` when the request had one | one page of the Everything channel's stored messages |
 | `chat.ack` | `client_id`, `chat_id`, `message_id`, `route` (`phone`/`flint`), `model` (`fast`/`smart` for the phone; for `flint`, the model on Minty, e.g. `qwen3.6-35b-a3b-ud-q3_k_m`, or null), `route_by` (`router`/`riley`) | stored, and where it goes. `route: phone` means: answer it on the phone with `model`, then send `phone.reply` |
 | `chat.message` | as `chat.ack` plus `text` | another device sent a message |
 | `flint.stage` | `message_id`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |

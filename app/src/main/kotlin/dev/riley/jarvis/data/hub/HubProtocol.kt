@@ -77,6 +77,10 @@ sealed interface HubIn {
         val text: String,
     ) : HubIn
     data class ChatError(val text: String, val clientId: String?, val messageId: String?) : HubIn
+    /** One stored message from a [ChatHistory] page. [author] is the hub's: riley, flint, phone-fast... */
+    data class HistoryItem(val id: String, val chatId: String, val author: String, val text: String)
+    /** A page of older messages, oldest first; [next] goes back as the next request's `before`, null when none are older. */
+    data class ChatHistory(val messages: List<HistoryItem>, val next: String?) : HubIn
     data class FlintState(val state: String) : HubIn
     data class Error(
         val forType: String?,
@@ -153,6 +157,12 @@ sealed interface HubIn {
                     messageId = o.optString("message_id"),
                     author = o.optString("author"),
                     text = o.optString("text"),
+                )
+                "chat.history" -> ChatHistory(
+                    messages = o.optJSONArray("messages").objects().map {
+                        HistoryItem(it.optString("id"), it.optString("chat_id"), it.optString("author"), it.optString("text"))
+                    },
+                    next = o.str("next"),
                 )
                 "chat.error" -> ChatError(o.optString("text"), o.str("client_id"), o.str("message_id"))
                 "flint.state" -> FlintState(o.optString("state"))
@@ -255,6 +265,14 @@ sealed interface HubOut {
             o.put("text", text)
             if (chatId != null) o.put("chat_id", chatId)
             if (mode != null) o.put("mode", mode.wire)
+        }
+    }
+    /** A page of messages older than [before] (a hub cursor); null asks for the newest. */
+    data class ChatHistory(val before: String?, val limit: Int? = null) : HubOut {
+        override val type = "chat.history"
+        override fun fields(o: JSONObject) {
+            if (before != null) o.put("before", before)
+            if (limit != null) o.put("limit", limit)
         }
     }
     data object TasksList : HubOut { override val type = "tasks.list" }

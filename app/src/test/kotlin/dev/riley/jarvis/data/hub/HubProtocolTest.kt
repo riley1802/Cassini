@@ -156,4 +156,29 @@ class HubProtocolTest {
         val partial = HubIn.parse("""{"type":"voice.partial","client_id":"c","text":"what"}""") as HubIn.VoicePartial
         assertEquals("what", partial.text)
     }
+
+    @Test
+    fun aHistoryPageIsParsedOldestFirstWithItsCursor() {
+        val page = HubIn.parse(
+            """{"type":"chat.history","messages":[
+                {"id":"a","chat_id":"c","author":"riley","text":"hi","at":"2026-12-01T12:00:00+00:00"},
+                {"id":"b","chat_id":"c","author":"flint","text":"hello","at":"2026-12-01T12:01:00+00:00"}],
+                "next":"2026-12-01T12:00:00+00:00|a"}""",
+        ) as HubIn.ChatHistory
+        assertEquals(listOf("a", "b"), page.messages.map { it.id })
+        assertEquals(listOf("riley", "flint"), page.messages.map { it.author })
+        assertEquals("2026-12-01T12:00:00+00:00|a", page.next)
+        val last = HubIn.parse("""{"type":"chat.history","messages":[],"next":null}""") as HubIn.ChatHistory
+        assertTrue(last.messages.isEmpty())
+        assertEquals(null, last.next)
+    }
+
+    @Test
+    fun aHistoryRequestCarriesOnlyWhatItIsGiven() {
+        assertEquals("""{"type":"chat.history"}""", HubOut.ChatHistory(null).encode())
+        val withBoth = org.json.JSONObject(HubOut.ChatHistory("c-1", 30).encode())
+        assertEquals("chat.history", withBoth.getString("type"))
+        assertEquals("c-1", withBoth.getString("before"))
+        assertEquals(30, withBoth.getInt("limit"))
+    }
 }

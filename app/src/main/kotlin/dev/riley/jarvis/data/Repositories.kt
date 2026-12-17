@@ -16,7 +16,14 @@ interface ChatRepository {
     /** The chat's switch: Auto lets the router pick the phone's model or Flint. */
     val mode: StateFlow<ChatMode>
     fun setMode(mode: ChatMode)
+
+    /** True while a page of older messages is on its way. */
+    val loadingOlder: StateFlow<Boolean> get() = NeverLoading
+    /** Fetches the page of messages before the oldest one shown, if there are any. */
+    fun loadOlder() {}
 }
+
+private val NeverLoading: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)
 
 interface TaskRepository {
     val tasks: StateFlow<List<JarvisTask>>

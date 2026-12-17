@@ -106,6 +106,9 @@ class HubClient(
 
     fun sendChat(out: HubOut.ChatSend) = sendQueued(out)
 
+    /** Asks for older messages. False when the socket is down; nothing is queued, the caller asks again. */
+    fun requestHistory(out: HubOut.ChatHistory): Boolean = send(out)
+
     /** Ends the sign-in on the hub too; the app shows the sign-in screen again. */
     fun signOut() = synchronized(lock) {
         socket?.send(HubOut.SignOut.encode())

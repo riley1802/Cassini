@@ -76,6 +76,11 @@ class ChatViewModel(
         _draft.value = text
     }
 
+    val loadingOlder: StateFlow<Boolean> get() = chat.loadingOlder
+
+    /** Scrolled past the top of what is shown: fetch the page before it. */
+    fun loadOlder() = chat.loadOlder()
+
     /** Sends text and attachments together; returns whether anything was sent. */
     fun send(): Boolean {
         val text = _draft.value.trim()
