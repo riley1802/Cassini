@@ -85,10 +85,13 @@ fun JarvisSheet(
             rendered = false
         }
     }
-    // Open once the sheet knows its height, so it starts exactly below the screen edge.
-    LaunchedEffect(rendered, sheetHeight, visible) {
-        if (rendered && visible && sheetHeight > 0f && offset.value == Float.MAX_VALUE) {
-            offset.snapTo(sheetHeight)
+    // Open once the sheet knows its height, so it starts exactly below the screen edge. Safe to
+    // run again: if this effect is restarted while the sheet is sliding in (it was, on the Fold,
+    // and the sheet then stayed parked off-screen for good), it carries on from where it is.
+    val heightKnown = sheetHeight > 0f
+    LaunchedEffect(rendered, visible, heightKnown) {
+        if (rendered && visible && heightKnown) {
+            if (offset.value == Float.MAX_VALUE) offset.snapTo(sheetHeight)
             offset.animateTo(0f, JarvisMotion.settle())
         }
     }
