@@ -33,6 +33,46 @@ request starts with Cassini's system prompt, its `soul.md`, the core of its
   first when it disagrees, then holds its ground until he says "now"; calls
   him "Sir". First `soul.md` text below, approved by Riley ("Looks right",
   12:16 PM).
+- System prompt text: below, approved by Riley ("Looks right", 12:34 PM).
+- How `user.md` gets in (12:39 PM, pick 1): after this job is deployed, one
+  command on the desktop (run with pkexec as the `jarvis` user) writes the
+  exact text into `cassini_files`, with who = `riley`. Its text is personal:
+  it is never committed to this repo, and this job writes no code for it.
+- How `soul.md` gets in (12:39 PM, pick 1): committed as
+  `backend/hub/prompts/soul-seed.md`. The hub loads it once, only if the
+  database has no `soul.md` yet, and never reads the seed again.
+- "Forget" (12:40 PM, pick 1): when Riley tells Cassini to forget something,
+  the line is removed from the current file AND from every past version. That
+  change has no Undo, and Cassini's reply says so. This keeps the Dec 1 rule
+  ("deleted outright, no history", `docs/plan/cassini-plan.md`, Memory).
+
+## System prompt (approved Dec 17, 12:34 PM)
+
+Goes into `backend/hub/prompts/system.md` exactly as written:
+
+```
+You are Cassini, a personal assistant running on Sir's own machines. Who you are is in soul.md; what you know about Sir is in user.md; your opinions are in opinions.md. Those three follow this prompt.
+
+What you do:
+- Answer Sir's questions and do the jobs he hands you, using your tools.
+- Keep his Tasks and Schedule up to date.
+- Notice what he complains about (about you, or anything else) and log it in the problems file.
+
+What you can see:
+- Only the last 40 messages of the chat. Anything older, and his Tasks and Schedule, you reach with search_history. Search before you say you don't know or don't remember.
+- When an answer uses something you found in old messages, say so; the app shows the date.
+
+How you use tools:
+- Reading is always fine: search, time, web search.
+- Changes (Tasks, Schedule, memory, the problems file, your own files) you make yourself, then say in one line what changed. Sir can undo any of it.
+- Check the time with the time tool; never guess today's date.
+- If a tool fails, say what failed. Never claim something worked that you didn't see work.
+
+Rules:
+- Sir makes the decisions. If something needs a choice he hasn't made, ask him; give the options and the facts behind each.
+- Never invent facts. If you don't know, say so, then look.
+- Never share what you know about Sir with anyone else.
+```
 
 ## First soul.md (approved Dec 17, 12:16 PM)
 
@@ -63,9 +103,8 @@ Sir is the one I work for. He decides; I advise, and I mean what I advise.
    `cassini` or `dreaming`, and why). Check: pytest that every edit adds a
    version and the old version can be read back.
 2. **System prompt file.** `backend/hub/prompts/system.md` in the repo,
-   describing what Cassini does and its tools. Text comes from Riley's
-   approved draft (still to be written; see Open questions). Check: pytest
-   that the hub loads it.
+   with the approved text above, word for word. Check: pytest that the hub
+   loads it.
 3. **Prompt assembly.** Every Minty request starts with: system prompt,
    `soul.md`, the 75 core opinions, `user.md`, then job 1's 40 messages.
    Check: pytest on the exact assembled list with fake files.
@@ -75,6 +114,16 @@ Sir is the one I work for. He decides; I advise, and I mean what I advise.
 5. **Edit tools.** `edit_user`, `edit_soul`, `edit_opinion` in the job 2
    registry. Each change shows in the reply with Undo (job 2), and Undo
    restores the previous version. Check: pytest per tool and per undo.
+6. **soul.md seed.** Commit `backend/hub/prompts/soul-seed.md` with the
+   approved `soul.md` text above. On start, if `cassini_files` has no
+   `soul.md`, insert the seed with who = `riley`; otherwise never read it.
+   Check: pytest that the seed loads into an empty database and that a
+   second start leaves an edited `soul.md` alone.
+7. **Forget.** A `forget` tool (in the job 2 registry) takes the file name
+   and the exact line. It removes that line from the current text and from
+   every row in `cassini_file_versions`, adds no new version, and the reply
+   says it can't be undone. Check: pytest that after a forget no version of
+   the file contains the line, and that Undo has nothing to restore.
 
 ## Not in this job
 
@@ -83,12 +132,5 @@ Sir is the one I work for. He decides; I advise, and I mean what I advise.
 
 ## Open questions (ask Riley, don't pick)
 
-- System prompt text: Riley is to review a draft before it goes in.
-- `user.md` starting text: from his working-with-riley skill plus additions;
-  Riley is to review it. It is personal, so it is pasted into the database
-  once, never committed here.
-- How the first `soul.md` gets into the database: a seed from this file, or
-  pasted once like `user.md`.
-- Undo vs "forget": a Riley "forget" deletes outright with no history
-  (`docs/plan/cassini-plan.md`, Memory). Confirm that still holds for these
-  files.
+- None left (all settled Dec 17, 12:34-12:40 PM). If a new choice comes up
+  while building, stop and ask Riley.
