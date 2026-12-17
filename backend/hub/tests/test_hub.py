@@ -154,6 +154,41 @@ async def test_flint_gets_the_whole_chat(stack):
     assert roles == [("user", "one"), ("assistant", "Hello from Flint."), ("user", "two")]
 
 
+async def test_flint_gets_only_the_newest_40_messages(stack):
+    from datetime import datetime, timedelta, timezone
+
+    store = stack.hub.store
+    chat_id, _ = await store.ensure_chat(mode="flint")
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    for i in range(99):
+        author = "riley" if i % 2 == 0 else "flint"
+        mid = await store.add_message(chat_id, author, f"msg {i}")
+        await store.pool.execute(
+            "UPDATE messages SET created_at = $2 WHERE id = $1", mid, t0 + timedelta(minutes=i)
+        )
+
+    async with signed_in(stack) as ws:
+        await send(ws, "msg 99", mode="flint", chat_id=str(chat_id))
+        ack = await recv(ws)
+        assert ack["type"] == "chat.ack"
+        await until(ws, lambda e: e["type"] == "chat.reply")
+
+    sent = stack.flint.requests[-1]["messages"]
+    assert len(sent) == 40
+    assert [m["content"] for m in sent] == [f"msg {i}" for i in range(60, 100)]
+    assert [m["role"] for m in sent] == [
+        "user" if (i % 2 == 0 or i == 99) else "assistant" for i in range(60, 100)
+    ]
+
+    # Asking for history `before` an earlier message stops there (newest 40 up to it).
+    target_id = await store.pool.fetchval(
+        "SELECT id FROM messages WHERE chat_id = $1 AND text = 'msg 79'", chat_id
+    )
+    window = await store.history(chat_id, before=target_id)
+    assert len(window) == 40
+    assert [text for _, text in window] == [f"msg {i}" for i in range(40, 80)]
+
+
 # ------------------------------------------------------------ per-chat switch
 
 

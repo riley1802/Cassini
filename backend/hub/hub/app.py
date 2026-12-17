@@ -38,6 +38,7 @@ SCHEDULE_DAYS = 7  # how far ahead schedule.list looks unless the app asks
 MAX_SCHEDULE_DAYS = 62
 HISTORY_PAGE = 30  # messages per chat.history page unless the app asks for another size
 HISTORY_MAX = 100
+CONTEXT_MESSAGES = 40  # recent messages sent to Minty per reply
 
 
 class Settings:
@@ -479,7 +480,7 @@ class Hub:
                     self.clients.discard(other)
 
     async def ask_flint(self, chat_id, mid, model=None):
-        history = await self.store.history(chat_id, before=mid)
+        history = await self.store.history(chat_id, before=mid, limit=CONTEXT_MESSAGES)
         messages = [
             {"role": "user" if author == "riley" else "assistant", "content": text}
             for author, text in history

@@ -257,19 +257,23 @@ class Store:
             uuid.UUID(str(message_id)),
         )
 
-    async def history(self, chat_id, before=None):
-        """The chat's messages in order, as (author, text), up to `before`."""
-        rows = await self.pool.fetch(
-            "SELECT id, author, text, created_at FROM messages WHERE chat_id = $1"
-            " ORDER BY created_at, id",
-            chat_id,
-        )
-        out = []
-        for r in rows:
-            out.append((r["author"], r["text"]))
-            if before is not None and r["id"] == before:
-                break
-        return out
+    async def history(self, chat_id, before=None, limit=40):
+        """The chat's last `limit` messages up to `before`, oldest first, as (author, text)."""
+        cid = _uuid(chat_id)
+        if before is None:
+            rows = await self.pool.fetch(
+                "SELECT author, text FROM messages WHERE chat_id = $1"
+                " ORDER BY created_at DESC, id DESC LIMIT $2",
+                cid, limit,
+            )
+        else:
+            rows = await self.pool.fetch(
+                "SELECT author, text FROM messages WHERE chat_id = $1"
+                " AND (created_at, id) <= (SELECT created_at, id FROM messages WHERE id = $2)"
+                " ORDER BY created_at DESC, id DESC LIMIT $3",
+                cid, _uuid(before), limit,
+            )
+        return [(r["author"], r["text"]) for r in reversed(rows)]
 
     async def messages_before(self, before=None, limit=30, channel="everything"):
         """A page of the channel's messages, newest first, older than `before`, which is the
