@@ -206,6 +206,7 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
     val importing by vm.importing.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
+    val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.onOrb() else vm.micRefused()
@@ -237,6 +238,8 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
         onEndVoice = vm::endVoice,
         mode = mode,
         onMode = vm::setMode,
+        loadingOlder = loadingOlder,
+        onLoadOlder = vm::loadOlder,
     )
 }
 

@@ -9,6 +9,7 @@ import dev.riley.jarvis.data.ChatMode
 import dev.riley.jarvis.data.ChatRepository
 import dev.riley.jarvis.data.ReplyStep
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,19 +35,22 @@ class PrefsChatIdStore(private val prefs: SharedPreferences) : ChatIdStore {
  * The chat, talking to the hub. Riley's message shows at once; Flint's answer appears under it
  * as a pending bubble that shows each stage the hub reports, then fills in as the answer streams.
  *
- * The hub keeps no history for the app yet, so the screen starts empty each launch. Every
- * channel goes to one hub chat for now, as there is only the Everything channel.
+ * The screen starts empty each launch; scrolling up asks the hub for older messages a page at a
+ * time ([loadOlder]). Every channel goes to one hub chat for now, as there is only the Everything
+ * channel.
  */
 class HubChatRepository(
     frames: Flow<HubIn>,
     private val sendChat: (HubOut.ChatSend) -> Unit,
     private val chatIds: ChatIdStore,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     /** Milliseconds, for the stages' timings; tests pass their own clock. */
     private val now: () -> Long = System::currentTimeMillis,
+    /** Asks the hub for a page of older messages; false when the socket is down. */
+    private val requestHistory: (HubOut.ChatHistory) -> Boolean = { false },
 ) : ChatRepository {
     constructor(hub: HubClient, chatIds: ChatIdStore, scope: CoroutineScope) :
-        this(hub.frames, hub::sendChat, chatIds, scope)
+        this(hub.frames, hub::sendChat, chatIds, scope, requestHistory = hub::requestHistory)
 
     private val ids = AtomicLong(0)
     private val state = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -54,6 +58,15 @@ class HubChatRepository(
 
     private val _mode = MutableStateFlow(ChatMode.Auto)
     override val mode: StateFlow<ChatMode> = _mode.asStateFlow()
+
+    private val _loadingOlder = MutableStateFlow(false)
+    override val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+    /** Where the next page starts (the hub's cursor), and whether the hub has nothing older. */
+    private var historyCursor: String? = null
+    private var historyDone = false
+    private var historyAsked = 0
+    /** Hub ids of every message already on screen, so a history page never shows one twice. */
+    private val shownIds = HashSet<String>()
 
     private val lock = Any()
     private var chatId: String? = chatIds.load()
@@ -74,6 +87,24 @@ class HubChatRepository(
     }
 
     override fun setMode(mode: ChatMode) { _mode.value = mode }
+
+    override fun loadOlder() {
+        val (request, asked) = synchronized(lock) {
+            if (_loadingOlder.value || historyDone) return
+            _loadingOlder.value = true
+            historyAsked += 1
+            HubOut.ChatHistory(historyCursor, HISTORY_PAGE) to historyAsked
+        }
+        if (!requestHistory(request)) {
+            synchronized(lock) { _loadingOlder.value = false }
+            return
+        }
+        // A reply lost with a dropped socket must not leave the spinner up for good.
+        scope.launch {
+            delay(HISTORY_WAIT_MS)
+            synchronized(lock) { if (historyAsked == asked) _loadingOlder.value = false }
+        }
+    }
 
     override fun send(channelId: Long, text: String, spoken: Boolean, attachments: List<Attachment>) {
         val trimmed = text.trim()
@@ -100,7 +131,19 @@ class HubChatRepository(
 
     private fun onFrameLocked(frame: HubIn) {
         when (frame) {
+            is HubIn.ChatHistory -> {
+                historyCursor = frame.next
+                historyDone = frame.next == null
+                val older = frame.messages.filter { shownIds.add(it.id) }.map {
+                    val author = if (it.author == "riley") Author.User else Author.Jarvis
+                    ChatMessage(ids.incrementAndGet(), Channel.EVERYTHING_ID, author, it.text)
+                }
+                if (older.isNotEmpty()) state.update { older + it }
+                _loadingOlder.value = false
+            }
+            is HubIn.Error -> if (frame.forType == "chat.history") _loadingOlder.value = false
             is HubIn.ChatAck -> {
+                shownIds += frame.messageId
                 if (chatId != frame.chatId) {
                     chatId = frame.chatId
                     chatIds.save(frame.chatId)
@@ -119,6 +162,7 @@ class HubChatRepository(
             is HubIn.ChatMessage -> {
                 // Sent from another device on the same hub chat.
                 if (frame.chatId != chatId) return
+                shownIds += frame.messageId
                 val channel = state.value.lastOrNull()?.channelId ?: Channel.EVERYTHING_ID
                 channelOf[frame.messageId] = channel
                 add(ChatMessage(ids.incrementAndGet(), channel, Author.User, frame.text))
@@ -146,6 +190,7 @@ class HubChatRepository(
                 }
             }
             is HubIn.ChatReply -> {
+                shownIds += frame.messageId
                 val channel = channelOf[frame.replyTo] ?: return
                 upsertReply(frame.replyTo, channel) { it.copy(text = frame.text, pending = false, steps = closeSteps(it.steps, now())) }
             }
@@ -186,6 +231,11 @@ class HubChatRepository(
     private fun add(message: ChatMessage) = state.update { it + message }
 
     companion object {
+        /** Messages asked for per page of scroll-up history. */
+        const val HISTORY_PAGE = 30
+        /** How long to wait for a page before giving up on it (the socket may have dropped). */
+        const val HISTORY_WAIT_MS = 15_000L
+
         /** Ends the stage still running, if any, at [t]. */
         fun closeSteps(steps: List<ReplyStep>, t: Long): List<ReplyStep> {
             val last = steps.lastOrNull() ?: return steps

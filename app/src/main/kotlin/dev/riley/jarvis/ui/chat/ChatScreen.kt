@@ -49,6 +49,11 @@ import dev.riley.jarvis.data.ReplySteps
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.setValue
 import dev.riley.jarvis.data.VoicePhase
 import dev.riley.jarvis.data.VoiceState
@@ -88,21 +93,44 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     mode: ChatMode = ChatMode.Auto,
     onMode: (ChatMode) -> Unit = {},
+    loadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
+    // Pulling down once the list is at its top (or has nothing in it yet) asks for older messages.
+    val loadOlder by rememberUpdatedState(onLoadOlder)
+    val olderOnPull = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && !listState.canScrollBackward) loadOlder()
+                return Offset.Zero
+            }
+        }
+    }
     // A line under the list (the voice words, the mic hint, an error) shrinks it, which used to
     // leave the newest message half behind the orb. Scroll again when one comes or goes.
     val lineUnderList = error != null || !voice.partial.isNullOrBlank() || voice.micOff
-    LaunchedEffect(messages.size, lineUnderList) {
+    // Keyed on the newest message, not the count: older ones added above must not pull the list down.
+    LaunchedEffect(messages.lastOrNull()?.id, lineUnderList) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
-    Column(modifier.fillMaxSize().testTag("chatScreen")) {
+    Column(modifier.fillMaxSize().nestedScroll(olderOnPull).testTag("chatScreen")) {
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (loadingOlder) {
+                item(key = "loadingOlder") {
+                    Text(
+                        "Loading earlier messages…",
+                        style = JarvisTheme.type.caption,
+                        color = JarvisTheme.colors.textTertiary,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("loadingOlder"),
+                    )
+                }
+            }
             if (channelName != null) {
                 item(key = "channel") {
                     Text(

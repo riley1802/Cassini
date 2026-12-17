@@ -6,6 +6,7 @@ import dev.riley.jarvis.data.ChatMode
 import dev.riley.jarvis.data.ReplySteps
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -126,5 +127,97 @@ class HubChatRepositoryTest {
         assertTrue(reply.steps.all { it.endedAt != null })
         // Answered: only the stages that took half a second or more.
         assertEquals("Loading model 15 s · Thinking 3 s", ReplySteps.summary(reply.steps))
+    }
+
+    // ---------------------------------------------------------------- scroll-up history
+
+    private val asked = mutableListOf<HubOut.ChatHistory>()
+    private var socketUp = true
+
+    private fun historyRepo(scope: kotlinx.coroutines.CoroutineScope) = HubChatRepository(
+        frames, { sent += it }, ids, scope, requestHistory = { asked += it; socketUp },
+    )
+
+    private fun item(id: String, author: String, text: String) = HubIn.HistoryItem(id, "chat-1", author, text)
+
+    @Test
+    fun olderMessagesGoAboveWhatIsShownAndAskForTheNewestFirst() = runTest(UnconfinedTestDispatcher()) {
+        val repo = historyRepo(backgroundScope)
+        repo.send(Channel.EVERYTHING_ID, "live")
+        repo.loadOlder()
+        assertEquals(listOf(HubOut.ChatHistory(null, HubChatRepository.HISTORY_PAGE)), asked)
+        assertTrue(repo.loadingOlder.value)
+
+        frames.emit(HubIn.ChatHistory(listOf(item("h1", "riley", "old q"), item("h2", "flint", "old a")), next = "cursor-1"))
+        assertEquals(listOf("old q", "old a", "live"), repo.messages.value.map { it.text })
+        assertEquals(listOf(Author.User, Author.Jarvis, Author.User), repo.messages.value.map { it.author })
+        assertFalse(repo.loadingOlder.value)
+    }
+
+    @Test
+    fun theNextPageStartsWhereTheLastEnded() = runTest(UnconfinedTestDispatcher()) {
+        val repo = historyRepo(backgroundScope)
+        repo.loadOlder()
+        frames.emit(HubIn.ChatHistory(listOf(item("h3", "riley", "c")), next = "cursor-1"))
+        repo.loadOlder()
+        assertEquals("cursor-1", asked[1].before)
+        frames.emit(HubIn.ChatHistory(listOf(item("h1", "riley", "a"), item("h2", "flint", "b")), next = null))
+        assertEquals(listOf("a", "b", "c"), repo.messages.value.map { it.text })
+    }
+
+    @Test
+    fun onceTheHubHasNothingOlderItIsNotAskedAgain() = runTest(UnconfinedTestDispatcher()) {
+        val repo = historyRepo(backgroundScope)
+        repo.loadOlder()
+        frames.emit(HubIn.ChatHistory(emptyList(), next = null))
+        repo.loadOlder()
+        assertEquals(1, asked.size)
+    }
+
+    @Test
+    fun aMessageAlreadyOnScreenIsNotShownTwice() = runTest(UnconfinedTestDispatcher()) {
+        val repo = historyRepo(backgroundScope)
+        repo.send(Channel.EVERYTHING_ID, "live question")
+        frames.emit(HubIn.ChatAck(sent.single().clientId, "chat-1", "m1", "flint", null, duplicate = false))
+        frames.emit(HubIn.ChatReply("chat-1", "m1", "r1", "flint", "live answer"))
+        repo.loadOlder()
+        frames.emit(HubIn.ChatHistory(
+            listOf(item("h0", "riley", "older"), item("m1", "riley", "live question"), item("r1", "flint", "live answer")),
+            next = null,
+        ))
+        assertEquals(listOf("older", "live question", "live answer"), repo.messages.value.map { it.text })
+    }
+
+    @Test
+    fun askingWhileAPageIsOnItsWayDoesNothing() = runTest(UnconfinedTestDispatcher()) {
+        val repo = historyRepo(backgroundScope)
+        repo.loadOlder()
+        repo.loadOlder()
+        repo.loadOlder()
+        assertEquals(1, asked.size)
+    }
+
+    @Test
+    fun aDownSocketOrAnErrorEndsTheWaitSoRidingAgainTries() = runTest(UnconfinedTestDispatcher()) {
+        val repo = historyRepo(backgroundScope)
+        socketUp = false
+        repo.loadOlder()
+        assertFalse(repo.loadingOlder.value)
+        socketUp = true
+        repo.loadOlder()
+        assertTrue(repo.loadingOlder.value)
+        frames.emit(HubIn.Error("chat.history", null, null, "unknown message type", null))
+        assertFalse(repo.loadingOlder.value)
+        repo.loadOlder()
+        assertEquals(3, asked.size)
+    }
+
+    @Test
+    fun aPageThatNeverComesStopsWaitingAfterAWhile() = runTest(UnconfinedTestDispatcher()) {
+        val repo = historyRepo(backgroundScope)
+        repo.loadOlder()
+        assertTrue(repo.loadingOlder.value)
+        advanceTimeBy(HubChatRepository.HISTORY_WAIT_MS + 1)
+        assertFalse(repo.loadingOlder.value)
     }
 }
