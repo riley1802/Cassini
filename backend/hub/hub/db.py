@@ -5,6 +5,7 @@ each in its own transaction, under an advisory lock so two starts can't race.
 A step that has run is never edited; a change is a new step at the end.
 """
 
+from datetime import datetime, time
 import json
 import uuid
 
@@ -162,10 +163,29 @@ MIGRATIONS = [
     );
     CREATE INDEX schedule_items_date ON schedule_items (on_date, at_time);
     """,
+    # 5: keyword search (tsvector + GIN) across messages, tasks and schedule items.
+    """
+    ALTER TABLE messages
+        ADD COLUMN search tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
+    CREATE INDEX messages_search ON messages USING GIN (search);
+
+    ALTER TABLE tasks
+        ADD COLUMN search tsvector GENERATED ALWAYS AS (
+            to_tsvector('english', title) || to_tsvector('english', coalesce(note, ''))
+        ) STORED;
+    CREATE INDEX tasks_search ON tasks USING GIN (search);
+
+    ALTER TABLE schedule_items
+        ADD COLUMN search tsvector GENERATED ALWAYS AS (
+            to_tsvector('english', title) || to_tsvector('english', coalesce(detail, ''))
+        ) STORED;
+    CREATE INDEX schedule_items_search ON schedule_items USING GIN (search);
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
 SCHEDULE_KINDS = ("session", "due", "reminder")
+SEARCH_KINDS = ("messages", "tasks", "schedule")
 
 
 async def connect(dsn):
@@ -421,6 +441,84 @@ class Store:
         status = await self.pool.execute(
             "DELETE FROM schedule_items WHERE id = $1", _uuid(item_id))
         return status.endswith(" 1")
+
+    # ------------------------------------------------------------ search
+
+    async def search(self, query, kind=None, limit=10, channel="everything",
+                     exclude_message_id=None):
+        """Keyword search across messages, tasks and schedule items, newest first."""
+        if not isinstance(query, str) or not query.strip():
+            return []
+        if kind is not None and kind not in SEARCH_KINDS:
+            raise ValueError(f"unknown search kind {kind!r}")
+        cap = max(1, min(int(limit), 10))
+        kinds = (kind,) if kind is not None else SEARCH_KINDS
+        hits = []
+        if "messages" in kinds:
+            excl = _uuid(exclude_message_id) if exclude_message_id is not None else None
+            rows = await self.pool.fetch(
+                "SELECT author, text, created_at FROM messages"
+                " WHERE channel_id = $1 AND ($2::uuid IS NULL OR id <> $2)"
+                " AND search @@ websearch_to_tsquery('english', $3)"
+                " ORDER BY created_at DESC, id DESC LIMIT $4",
+                channel, excl, query, cap,
+            )
+            for r in rows:
+                local_dt = r["created_at"].astimezone()
+                hits.append((
+                    local_dt,
+                    {
+                        "kind": "messages",
+                        "date": local_dt.date().isoformat(),
+                        "author": r["author"],
+                        "text": r["text"],
+                    },
+                ))
+        if "tasks" in kinds:
+            rows = await self.pool.fetch(
+                "SELECT title, note, status, updated_at FROM tasks"
+                " WHERE channel_id = $1 AND deleted_at IS NULL"
+                " AND search @@ websearch_to_tsquery('english', $2)"
+                " ORDER BY updated_at DESC, id DESC LIMIT $3",
+                channel, query, cap,
+            )
+            for r in rows:
+                local_dt = r["updated_at"].astimezone()
+                text = f"{r['title']} — {r['note']}" if r["note"] else r["title"]
+                hits.append((
+                    local_dt,
+                    {
+                        "kind": "tasks",
+                        "date": local_dt.date().isoformat(),
+                        "status": r["status"],
+                        "text": text,
+                    },
+                ))
+        if "schedule" in kinds:
+            rows = await self.pool.fetch(
+                "SELECT title, detail, on_date, at_time FROM schedule_items"
+                " WHERE channel_id = $1"
+                " AND search @@ websearch_to_tsquery('english', $2)"
+                " ORDER BY on_date DESC, at_time DESC NULLS LAST, id DESC LIMIT $3",
+                channel, query, cap,
+            )
+            for r in rows:
+                sort_dt = datetime.combine(r["on_date"], r["at_time"] or time.min).astimezone()
+                text = r["title"]
+                if r["at_time"] is not None:
+                    text = f"{text} ({r['at_time'].strftime('%H:%M')})"
+                if r["detail"]:
+                    text = f"{text} — {r['detail']}"
+                hits.append((
+                    sort_dt,
+                    {
+                        "kind": "schedule",
+                        "date": r["on_date"].isoformat(),
+                        "text": text,
+                    },
+                ))
+        hits.sort(key=lambda item: item[0], reverse=True)
+        return [hit for _, hit in hits[:cap]]
 
 
 def _uuid(value):
