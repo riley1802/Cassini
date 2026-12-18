@@ -189,4 +189,5 @@ class Dreamer:
             user,
             [("riley", f"Here are the recent messages up to {local_now.strftime('%Y-%m-%d %H:%M %Z')}:\n\n{day_text}")],
             extra_sections=[("Dreaming instructions", dream_note)],
+            opinions_label="opinions.md",
         )

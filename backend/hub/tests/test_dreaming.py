@@ -80,3 +80,71 @@ async def test_dream_skips_outside_4am_and_queues_at_background_behind_chat(poly
     assert len(chat_reqs) == 2
     assert chat_reqs[0]["model"] == "qwen4-test"
     assert chat_reqs[1]["model"] == "qwen3.6-test"
+
+
+async def test_dream_sends_day_messages_and_files_and_records_dreaming_version(poly_stack):
+    store = poly_stack.hub.store
+    await store.set_cassini_file("user.md", "Studies computer science.", who="riley", why="init")
+    await store.set_cassini_file("soul.md", "Direct and dry wit.", who="riley", why="init")
+    await store.set_cassini_file("opinions.md", "[core] Keep replies short.", who="riley", why="init")
+
+    chat_id, _ = await store.ensure_chat(mode="auto")
+    old_mid = await store.add_message(chat_id, "riley", "OLD_MESSAGE_SHOULD_NOT_BE_IN_DREAM")
+    await store.pool.execute(
+        "UPDATE messages SET created_at = $2 WHERE id = $1",
+        old_mid,
+        datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc),
+    )
+    today_mid = await store.add_message(chat_id, "riley", "TODAY_MSG: Dark chrome beats bright themes.")
+    await store.pool.execute(
+        "UPDATE messages SET created_at = $2 WHERE id = $1",
+        today_mid,
+        datetime(2026, 12, 20, 18, 0, tzinfo=timezone.utc),
+    )
+
+    poly_stack.hub.now = lambda: datetime(2026, 12, 21, 10, 5, tzinfo=timezone.utc)
+    poly_stack.flint.turns = [
+        {
+            "think": [],
+            "answer": [],
+            "tool_calls": [{
+                "id": "c_dream_op",
+                "type": "function",
+                "function": {
+                    "name": "edit_opinion",
+                    "arguments": json.dumps({
+                        "action": "add",
+                        "opinion": "Dark chrome beats bright themes.",
+                        "core": True,
+                        "why": "Confirmed in today's conversation.",
+                    }),
+                },
+            }],
+        },
+        {"think": [], "answer": ["Added one opinion about dark chrome."]},
+    ]
+
+    run = await poly_stack.hub.dreamer.tick()
+    assert run["status"] == "ran"
+
+    req = [r for r in poly_stack.flint.requests if r.get("max_tokens") != 1][0]
+    assert req["model"] == "qwen3.6-test"
+    assert [t["function"]["name"] for t in req["tools"]] == ["edit_user", "edit_soul", "edit_opinion"]
+    sys_msg = req["messages"][0]["content"]
+    user_msg = req["messages"][1]["content"]
+    assert "Studies computer science." in sys_msg
+    assert "Direct and dry wit." in sys_msg
+    assert "Keep replies short." in sys_msg
+    assert "TODAY_MSG: Dark chrome beats bright themes." in user_msg
+    assert "OLD_MESSAGE_SHOULD_NOT_BE_IN_DREAM" not in user_msg
+
+    versions = await store.cassini_file_versions("opinions.md")
+    assert versions[0]["who"] == "dreaming"
+    assert versions[0]["why"] == "Confirmed in today's conversation."
+    assert "[core] Dark chrome beats bright themes." in versions[0]["text"]
+
+    changes = await store.list_tool_changes(dream_run_id=run["id"])
+    assert len(changes) == 1
+    assert changes[0]["actor"] == "dreaming"
+    assert changes[0]["kind"] == "file.edit"
+

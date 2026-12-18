@@ -48,13 +48,14 @@ def core_opinions_block(raw, limit=MAX_CORE_OPINIONS):
     return "\n".join(f"- {line}" for line in core)
 
 
-def assemble_messages(system_prompt, soul_text, core_opinions_text, user_text, history, *, extra_sections=None):
+def assemble_messages(system_prompt, soul_text, core_opinions_text, user_text, history, *,
+                      extra_sections=None, opinions_label="opinions.md (core)"):
     """Assembles the exact Minty message list: system prompt -> soul.md -> core opinions -> user.md -> history."""
     sections = [system_prompt.strip()]
     if soul_text and soul_text.strip():
         sections.append(f"## soul.md\n\n{soul_text.strip()}")
     if core_opinions_text and core_opinions_text.strip():
-        sections.append(f"## opinions.md (core)\n\n{core_opinions_text.strip()}")
+        sections.append(f"## {opinions_label}\n\n{core_opinions_text.strip()}")
     if user_text and user_text.strip():
         sections.append(f"## user.md\n\n{user_text.strip()}")
     for title, body in extra_sections or ():
