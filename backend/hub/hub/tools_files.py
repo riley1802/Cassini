@@ -5,6 +5,8 @@ from .tools import Tool, ToolError
 
 MAX_FILE_CHARS = 32000
 MAX_WHY = 300
+FORGETTABLE_FILES = ("user.md", "soul.md", "opinions.md", "health.md")
+FORGET_NOTE = "This cannot be undone."
 
 
 def _req_str(args, field, limit):
@@ -140,6 +142,27 @@ async def undo_file_edit(hub, store, row, actor="riley"):
         raise ToolError(str(e)) from None
 
 
+async def _forget(ctx, args):
+    name = args.get("name")
+    if name not in FORGETTABLE_FILES:
+        raise ToolError(f"name must be one of {', '.join(FORGETTABLE_FILES)}")
+    line = _req_str(args, "line", 1000)
+    if "\n" in line:
+        raise ToolError("line must be a single exact line")
+    res = await ctx.store.forget_file_line(name, line)
+    if not res["matched"]:
+        raise ToolError(f"Exact line not found in {name} or its history.")
+    if FORGET_NOTE not in ctx.prompts:
+        ctx.prompts.append(FORGET_NOTE)
+    return {
+        "ok": True,
+        "file": name,
+        "versions_updated": res["versions_updated"],
+        "undoable": False,
+        "note": FORGET_NOTE,
+    }
+
+
 EDIT_USER = Tool(
     name="edit_user",
     description="Update user.md (what Cassini knows about Riley). Keeps full history and shows Undo.",
@@ -189,4 +212,22 @@ EDIT_OPINION = Tool(
     },
     mutates=True,
     fn=_edit_opinion,
+)
+
+FORGET = Tool(
+    name="forget",
+    description=(
+        "Permanently forget an exact line from user.md, soul.md, opinions.md, or health.md "
+        "and remove it from every past version with no Undo."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "enum": list(FORGETTABLE_FILES)},
+            "line": {"type": "string", "description": "The exact line to remove outright."},
+        },
+        "required": ["name", "line"],
+    },
+    mutates=True,
+    fn=_forget,
 )

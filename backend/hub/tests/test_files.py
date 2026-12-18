@@ -173,4 +173,66 @@ async def test_soul_seed_loads_once_and_never_overwrites_or_reads_again(dsn, mon
         await h2.shutdown()
 
 
+async def test_forget_removes_line_from_current_and_all_versions_with_no_undo(poly_stack):
+    store = poly_stack.hub.store
+    poly_stack.hub.s.warm_on_sign_in = False
+
+    async with signed_in(poly_stack) as ws:
+        # Create two versions containing the line to forget.
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [{
+                    "id": "c_u1",
+                    "type": "function",
+                    "function": {"name": "edit_user", "arguments": json.dumps({"text": "Line A\nSecret line B", "why": "v1"})},
+                }],
+            },
+            {"think": [], "answer": ["Added."]},
+        ]
+        await send(ws, "add v1", mode="flint")
+        await recv(ws)
+        rep1 = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+        edit_change_id = rep1["changes"][0]["id"]
+
+        await store.set_cassini_file("user.md", "Line A\nSecret line B\nLine C", who="cassini", why="v2")
+        versions_before = await store.cassini_file_versions("user.md")
+        assert len(versions_before) == 2
+
+        # Now call forget on "Secret line B".
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [{
+                    "id": "c_forget",
+                    "type": "function",
+                    "function": {"name": "forget", "arguments": json.dumps({"name": "user.md", "line": "Secret line B"})},
+                }],
+            },
+            {"think": [], "answer": ["Forgotten."]},
+        ]
+        await send(ws, "forget Secret line B", mode="flint")
+        await recv(ws)
+        rep_forget = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+
+        assert "cannot be undone" in rep_forget["text"].lower()
+        assert "changes" not in rep_forget  # forget adds no Undo button
+
+        current = await store.get_cassini_file("user.md")
+        assert current == "Line A\nLine C"
+        versions_after = await store.cassini_file_versions("user.md")
+        # No new version was added, and no past version still holds the line.
+        assert len(versions_after) == len(versions_before)
+        assert all("Secret line B" not in v["text"] for v in versions_after)
+
+        # Undoing the earlier edit also cannot bring back "Secret line B".
+        await ws.send(json.dumps({"type": "tool.undo", "id": edit_change_id}))
+        ev = await recv(ws)
+        assert ev["type"] in ("tool.undone", "error")
+        assert "Secret line B" not in (await store.get_cassini_file("user.md"))
+
+
+
 

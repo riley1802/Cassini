@@ -846,6 +846,81 @@ class Store:
             version_id,
         )
 
+    async def forget_file_line(self, name, line):
+        """Removes `line` from current text, every version row, and prior tool_changes; adds no version."""
+        target = line.strip()
+        if not target:
+            raise ValueError("line must be non-empty")
+        is_opinions = name == "opinions.md"
+        matched = False
+        versions_updated = 0
+        async with self.pool.acquire() as con, con.transaction():
+            current = await con.fetchval(
+                "SELECT text FROM cassini_files WHERE name = $1 FOR UPDATE", name
+            )
+            if current is not None:
+                cleaned = _strip_line(current, target, is_opinions=is_opinions)
+                if cleaned != current:
+                    matched = True
+                    await con.execute(
+                        "UPDATE cassini_files SET text = $2, updated_at = now() WHERE name = $1",
+                        name, cleaned,
+                    )
+                if is_opinions:
+                    entries = prompts.parse_opinions(cleaned)
+                    await con.execute("DELETE FROM opinions")
+                    if entries:
+                        await con.executemany(
+                            "INSERT INTO opinions (text, is_core) VALUES ($1, $2)",
+                            [(op, is_core) for is_core, op in entries],
+                        )
+
+            ver_rows = await con.fetch(
+                "SELECT id, text FROM cassini_file_versions WHERE name = $1 FOR UPDATE", name
+            )
+            for vr in ver_rows:
+                cleaned_ver = _strip_line(vr["text"], target, is_opinions=is_opinions)
+                if cleaned_ver != vr["text"]:
+                    matched = True
+                    versions_updated += 1
+                    await con.execute(
+                        "UPDATE cassini_file_versions SET text = $2 WHERE id = $1",
+                        vr["id"], cleaned_ver,
+                    )
+
+            change_rows = await con.fetch(
+                "SELECT id, before, after FROM tool_changes WHERE target_id = $1 FOR UPDATE",
+                name,
+            )
+            for cr in change_rows:
+                before = dict(cr["before"]) if isinstance(cr["before"], dict) else cr["before"]
+                after = dict(cr["after"]) if isinstance(cr["after"], dict) else cr["after"]
+                changed = False
+                for snap in (before, after):
+                    if isinstance(snap, dict) and isinstance(snap.get("text"), str):
+                        cleaned_snap = _strip_line(snap["text"], target, is_opinions=is_opinions)
+                        if cleaned_snap != snap["text"]:
+                            snap["text"] = cleaned_snap
+                            changed = True
+                if changed:
+                    no_diff = (
+                        isinstance(before, dict)
+                        and isinstance(after, dict)
+                        and before.get("text") == after.get("text")
+                    )
+                    if no_diff:
+                        await con.execute(
+                            "UPDATE tool_changes SET before = $2, after = $3,"
+                            " undone_at = coalesce(undone_at, now()) WHERE id = $1",
+                            cr["id"], before, after,
+                        )
+                    else:
+                        await con.execute(
+                            "UPDATE tool_changes SET before = $2, after = $3 WHERE id = $1",
+                            cr["id"], before, after,
+                        )
+        return {"matched": matched, "versions_updated": versions_updated}
+
     # ------------------------------------------------------------ tool changes
 
     _CHANGE_COLS = "id, message_id, actor, tool, kind, target_id, summary, before, after, undone_at, created_at"
@@ -900,6 +975,18 @@ def item_json(r):
             "date": r["on_date"].isoformat(),
             "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
             "by": r["created_by"]}
+
+
+def _strip_line(text, target, *, is_opinions=False):
+    kept = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s == target:
+            continue
+        if is_opinions and s == f"{prompts.CORE_PREFIX}{target}":
+            continue
+        kept.append(raw)
+    return "\n".join(kept)
 
 
 def _uuid(value):
