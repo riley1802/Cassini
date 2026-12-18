@@ -76,6 +76,11 @@ class Settings:
         # voice.error, and a down voice service does not drop the text reply.
         self.stt_url = env.get("JARVIS_STT_URL", "http://127.0.0.1:8089")
         self.tts_url = env.get("JARVIS_TTS_URL", "http://127.0.0.1:8092")
+        # Local web search (SearXNG) and page reader (Crawl4AI) on loopback.
+        self.searxng_url = env.get("JARVIS_SEARXNG_URL", "http://127.0.0.1:8888").rstrip("/")
+        self.crawl4ai_url = env.get("JARVIS_CRAWL4AI_URL", "http://127.0.0.1:11235").rstrip("/")
+        crawl_key_file = env.get("JARVIS_CRAWL4AI_KEY_FILE")
+        self.crawl4ai_key = _read_token_file(crawl_key_file) if crawl_key_file else None
 
 
 class Conn:
@@ -587,6 +592,14 @@ class Hub:
 
 class BadRequest(Exception):
     pass
+
+
+def _read_token_file(path):
+    text = Path(path).read_text().strip()
+    for line in text.splitlines():
+        if line.startswith("CRAWL4AI_API_TOKEN="):
+            return line.split("=", 1)[1].strip()
+    return text
 
 
 def parse_mode_models(value):

@@ -162,7 +162,7 @@ schemas = REGISTRY.schemas
 run = REGISTRY.run
 undo = REGISTRY.undo
 
-from . import tools_history, tools_memory, tools_problems, tools_time, tools_work  # noqa: E402
+from . import tools_history, tools_memory, tools_problems, tools_time, tools_web, tools_work  # noqa: E402
 
 register(tools_history.SEARCH_HISTORY)
 register(tools_time.CURRENT_TIME)
@@ -175,6 +175,8 @@ register(tools_work.ADD_SCHEDULE_ITEM)
 register(tools_work.MOVE_SCHEDULE_ITEM)
 register(tools_memory.SAVE_MEMORY)
 register(tools_problems.LOG_PROBLEM)
+register(tools_web.WEB_SEARCH)
+register(tools_web.READ_WEBPAGE)
 register_undo("task.add", tools_work.undo_task_add)
 register_undo("task.update", tools_work.undo_task_restore)
 register_undo("task.finish", tools_work.undo_task_restore)

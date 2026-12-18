@@ -23,6 +23,8 @@ def test_registry_lists_tools_and_validates_every_schema():
         "move_schedule_item",
         "save_memory",
         "log_problem",
+        "web_search",
+        "read_webpage",
     } <= set(names)
     assert len(names) == len(set(names))
 
@@ -413,6 +415,92 @@ async def test_log_problem_stores_waiting_and_asks_fix_tonight(poly_stack):
         await ws.send(json.dumps({"type": "tool.undo", "id": reply["changes"][0]["id"]}))
         assert (await recv(ws))["type"] == "tool.undone"
     assert await poly_stack.hub.store.list_problems() == []
+
+
+async def test_web_search_and_read_webpage_with_fake_searxng_and_crawl4ai(poly_stack):
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+    from conftest import free_port, serve
+
+    searx_queries = []
+    crawl_reqs = []
+
+    searx = FastAPI()
+
+    @searx.get("/search")
+    async def search(q: str = "", format: str = ""):
+        searx_queries.append((q, format))
+        return {
+            "results": [
+                {"title": "Cassini docs", "url": "https://example.com/cassini", "content": "Overview snippet"},
+                {"title": "Extra", "url": "https://example.com/extra", "content": "Extra snippet"},
+            ]
+        }
+
+    crawl = FastAPI()
+
+    @crawl.post("/crawl")
+    async def crawl_page(request: Request):
+        if request.headers.get("authorization") != "Bearer secret-crawl-token":
+            return JSONResponse({"detail": "Authentication required"}, 401)
+        body = await request.json()
+        crawl_reqs.append(body["urls"])
+        return {
+            "success": True,
+            "results": [
+                {"url": u, "markdown": {"raw_markdown": f"# Page for {u}\nBody text."}}
+                for u in body["urls"]
+            ],
+        }
+
+    sp, cp = free_port(), free_port()
+    s_srv, s_task = await serve(searx, sp)
+    c_srv, c_task = await serve(crawl, cp)
+    try:
+        poly_stack.hub.s.searxng_url = f"http://127.0.0.1:{sp}"
+        poly_stack.hub.s.crawl4ai_url = f"http://127.0.0.1:{cp}"
+        poly_stack.hub.s.crawl4ai_key = "secret-crawl-token"
+        poly_stack.hub.s.warm_on_sign_in = False
+
+        async with signed_in(poly_stack) as ws:
+            poly_stack.flint.turns = [
+                {
+                    "think": [],
+                    "answer": [],
+                    "tool_calls": [{
+                        "id": "c_web",
+                        "type": "function",
+                        "function": {"name": "web_search", "arguments": json.dumps({"query": "cassini"})},
+                    }],
+                },
+                {"think": [], "answer": ["Found Cassini docs."]},
+            ]
+            await send(ws, "search web for cassini", mode="flint")
+            ack = await recv(ws)
+            events = await until(ws, lambda e: e["type"] == "chat.reply")
+
+        assert searx_queries == [("cassini", "json")]
+        assert crawl_reqs == [["https://example.com/cassini"]]
+        chat_reqs = [r for r in poly_stack.flint.requests if r.get("max_tokens") != 1]
+        tool_out = json.loads(chat_reqs[1]["messages"][-1]["content"])
+        assert tool_out["results"][0]["title"] == "Cassini docs"
+        assert "Page for https://example.com/cassini" in tool_out["results"][0]["markdown"]
+        assert "searching_web" in [e["stage"] for e in events if e["type"] == "flint.stage" and e["message_id"] == ack["message_id"]]
+
+        # read_webpage directly and missing-token fallback
+        ctx = tools.ToolContext(hub=poly_stack.hub, store=poly_stack.hub.store)
+        page = json.loads(await tools.run("read_webpage", {"url": "https://example.com/extra"}, ctx))
+        assert "Page for https://example.com/extra" in page["markdown"]
+
+        poly_stack.hub.s.crawl4ai_key = None
+        fallback = json.loads(await tools.run("web_search", {"query": "cassini"}, ctx))
+        assert len(fallback["results"]) == 2
+        assert "authentication" in fallback["crawl_error"].lower()
+    finally:
+        for srv, tsk in ((c_srv, c_task), (s_srv, s_task)):
+            srv.should_exit = True
+            await tsk
+
 
 
 
