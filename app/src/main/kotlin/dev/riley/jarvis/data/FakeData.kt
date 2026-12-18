@@ -105,20 +105,6 @@ class FakeWorkspaceRepository : WorkspaceRepository {
     override val channels = listOf(Channel.Everything)
 }
 
-class FakeSessionRepository : SessionRepository {
-    override val sessions = listOf(
-        SessionSummary(1, "Spotify playback with playerctl", listOf("Last week", "Not connected", "minty")),
-        SessionSummary(2, "Minty", listOf("Last week", "minty")),
-        SessionSummary(3, "Inference tuning", listOf("3 weeks ago", "Desktop")),
-        SessionSummary(4, "Router examples", listOf("Last month", "Desktop")),
-        SessionSummary(5, "Ledger Rush build", listOf("Last month", "Desktop")),
-    )
-    override val computers = listOf(
-        Computer(1, "nixos-desktop", listOf("Terminal", "On", "1 folder"), online = true),
-        Computer(2, "minty", listOf("Last checked in 4 hours ago"), online = false),
-    )
-}
-
 class FakeSettingsRepository : SettingsRepository {
     private val state = MutableStateFlow(JarvisSettings())
     override val settings: StateFlow<JarvisSettings> = state.asStateFlow()

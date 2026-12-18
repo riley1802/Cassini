@@ -131,16 +131,6 @@ data class Channel(val id: Long, val name: String) {
     }
 }
 
-data class SessionSummary(val id: Long, val title: String, val details: List<String>)
-
-data class Computer(
-    val id: Long,
-    val name: String,
-    val details: List<String>,
-    val online: Boolean,
-    val isCloud: Boolean = false,
-)
-
 enum class VoicePhase { Idle, Listening, Thinking, Speaking }
 
 data class VoiceState(

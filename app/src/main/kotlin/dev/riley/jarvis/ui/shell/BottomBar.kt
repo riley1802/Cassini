@@ -31,8 +31,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.riley.jarvis.ui.components.JarvisIconButton
-import dev.riley.jarvis.ui.components.ButtonStyle
 import dev.riley.jarvis.ui.components.pressable
 import dev.riley.jarvis.ui.icons.JarvisIcons
 import dev.riley.jarvis.ui.theme.JarvisMotion
@@ -54,7 +52,6 @@ enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: Image
 fun BottomBar(
     selected: Tab,
     onSelect: (Tab) -> Unit,
-    onOpenSessions: () -> Unit,
     tasksBadge: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -98,15 +95,6 @@ fun BottomBar(
                 }
             }
         }
-        JarvisIconButton(
-            icon = JarvisIcons.Laptop,
-            contentDescription = "Sessions",
-            onClick = onOpenSessions,
-            style = ButtonStyle.Outlined,
-            size = 62.dp,
-            iconSize = 24.dp,
-            modifier = Modifier.testTag("sessionsButton"),
-        )
     }
 }
 

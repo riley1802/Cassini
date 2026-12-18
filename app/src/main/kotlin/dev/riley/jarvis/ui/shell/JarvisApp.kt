@@ -49,7 +49,6 @@ import dev.riley.jarvis.ui.chat.rememberAttachmentPickers
 import dev.riley.jarvis.ui.chat.ChatViewModel
 import dev.riley.jarvis.ui.components.JarvisSheet
 import dev.riley.jarvis.ui.make.MakeScreen
-import dev.riley.jarvis.ui.sessions.SessionsSheetContent
 import dev.riley.jarvis.ui.settings.SettingsActions
 import dev.riley.jarvis.ui.settings.SettingsSheetContent
 import dev.riley.jarvis.ui.settings.SettingsViewModel
@@ -62,7 +61,7 @@ import dev.riley.jarvis.ui.theme.JarvisMotion
 import dev.riley.jarvis.ui.theme.JarvisTheme
 
 /** Which sheet, if any, is over the page. Only one at a time, like the reference. */
-enum class Overlay { None, Sessions, Settings, AddToChat, AddSchedule }
+enum class Overlay { None, Settings, AddToChat, AddSchedule }
 
 /**
  * The whole app: drawer underneath, the tabbed page on top, sheets above that.
@@ -159,16 +158,12 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                 BottomBar(
                     selected = tab,
                     onSelect = { tab = it },
-                    onOpenSessions = { overlay = Overlay.Sessions },
                     tasksBadge = tasksBadge,
                 )
             }
         }
 
         val close = { overlay = Overlay.None }
-        JarvisSheet(overlay == Overlay.Sessions, onDismiss = close, tag = "sessionsSheet") {
-            SessionsSheetContent(graph.sessions.sessions, graph.sessions.computers, onClose = close)
-        }
         val pickers = rememberAttachmentPickers(chatVm)
         JarvisSheet(overlay == Overlay.AddToChat, onDismiss = close, fullHeight = false, tag = "addSheet") {
             AddToChatContent(

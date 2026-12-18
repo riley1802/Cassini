@@ -6,13 +6,11 @@ import dev.riley.jarvis.data.attachments.AttachmentStore
 import dev.riley.jarvis.data.attachments.LocalAttachmentStore
 import dev.riley.jarvis.data.FakeChatRepository
 import dev.riley.jarvis.data.FakeScheduleRepository
-import dev.riley.jarvis.data.FakeSessionRepository
 import dev.riley.jarvis.data.FakeSettingsRepository
 import dev.riley.jarvis.data.FakeTaskRepository
 import dev.riley.jarvis.data.FakeVoiceController
 import dev.riley.jarvis.data.FakeWorkspaceRepository
 import dev.riley.jarvis.data.ScheduleRepository
-import dev.riley.jarvis.data.SessionRepository
 import dev.riley.jarvis.data.SettingsRepository
 import dev.riley.jarvis.data.TaskRepository
 import dev.riley.jarvis.data.VoiceController
@@ -54,7 +52,6 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     val tasks: TaskRepository = if (sampleData) FakeTaskRepository() else HubTaskRepository(hub, appScope)
     val schedule: ScheduleRepository = if (sampleData) FakeScheduleRepository() else HubScheduleRepository(hub, appScope)
     val workspace: WorkspaceRepository = FakeWorkspaceRepository()
-    val sessions: SessionRepository = FakeSessionRepository()
     val settings: SettingsRepository = FakeSettingsRepository()
     val voice: VoiceController = hubChat?.let { repo ->
         HubVoiceController(

@@ -120,15 +120,6 @@ class ScreensTest {
         rule.onNodeWithTag("schedule:Approve the backend plan").assertExists()
     }
 
-    @Test fun sessions_sheetExpandsAndCloses() {
-        rule.onNodeWithTag("sessionsButton").performClick()
-        rule.onNodeWithTag("sessionsSheet").assertIsDisplayed()
-        rule.onNodeWithText("Show all 5").performClick()
-        rule.onNodeWithText("Show fewer").assertIsDisplayed()
-        rule.onNodeWithTag("sessionsSheetScrim").assertExists()
-        rule.onNode(hasTestTag("sessionsSheet")).assertExists()
-    }
-
     @Test fun settings_toggleAndDone() {
         rule.onNodeWithTag("avatarButton").performClick()
         rule.onNodeWithTag("settingsSheet").assertIsDisplayed()

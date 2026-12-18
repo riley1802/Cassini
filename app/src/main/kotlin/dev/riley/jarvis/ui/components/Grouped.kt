@@ -33,7 +33,7 @@ import dev.riley.jarvis.ui.theme.JarvisMotion
 import dev.riley.jarvis.ui.theme.JarvisShapes
 import dev.riley.jarvis.ui.theme.JarvisTheme
 
-/** A labelled group of rows, as in Settings and Sessions: small grey label, then stacked cards. */
+/** A labelled group of rows, as in Settings: small grey label, then stacked cards. */
 @Composable
 fun Group(label: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth()) {

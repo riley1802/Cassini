@@ -71,11 +71,6 @@ interface WorkspaceRepository {
     val channels: List<Channel>
 }
 
-interface SessionRepository {
-    val sessions: List<SessionSummary>
-    val computers: List<Computer>
-}
-
 interface SettingsRepository {
     val settings: StateFlow<JarvisSettings>
     fun update(change: (JarvisSettings) -> JarvisSettings)
