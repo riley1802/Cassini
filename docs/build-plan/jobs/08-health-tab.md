@@ -31,6 +31,10 @@ chat looks it up only when needed.
 - Check-in gaps (Riley's later answer, Dec 17): check in after **3 hours with
   no food** and **2 hours with no water**. He may change these later, so they
   are settings the hub reads, not numbers buried in code.
+- Check-in wording (Riley, Dec 18): the notification title is "Eaten since
+  9:40 AM?" and the body is "No food logged for 3 hours." Water uses the same
+  pattern. The time is when the last food (or water) was logged; the hours
+  are the gap.
 - Logging (3:28 PM, pick 3): Meal, Snack and Water buttons in the tab, plus
   anything he tells Cassini in chat gets logged. No food photos.
 - Meds (3:39 PM): "yes, it should track them". Not routine: "random things I
@@ -158,8 +162,11 @@ chat looks it up only when needed.
      he can mute it alone. Reuse the channel code in `AlertReceiver.kt`.
    - One notification per gap kind, replaced rather than stacked: a new food
      check-in replaces the earlier food one.
-   - Text says what is missing and since when ("No food logged since 9:40 AM"),
-     never a diagnosis or advice. The wording is an open question below.
+   - Wording (decided, see "Decided"): the title is a question with the time
+     of the last log ("Eaten since 9:40 AM?"), the body says how long ("No
+     food logged for 3 hours."). Water uses the same pattern ("Had water since
+     11:10 AM?", "No water logged for 2 hours."). The hours are the gap, in
+     whole hours. Never a diagnosis or advice.
    - Tapping it opens the Health tab. Nothing is logged by just tapping or
      dismissing it.
    - The hub sends a check-in message over the protocol (documented in
@@ -202,11 +209,5 @@ made-up values that are plainly fake ("test med", not a real drug and dose).
 
 ## Open questions (ask Riley, don't pick)
 
-- The wording of the check-in notification. Options: (1) plain and short, "No
-  food logged since 9:40 AM"; (2) the same with the gap, "No food logged for 3
-  hours (since 9:40 AM)"; (3) a question, "Eaten since 9:40 AM?". All of them
-  open the Health tab when tapped. The format above (channel, one per kind,
-  tap opens the tab) does not depend on this.
-
-Answered on Dec 17 and moved up into "Decided": the gap lengths, the Med
-button, the Schedule colour, and the tab icon.
+None open. The gap lengths, the Med button, the Schedule colour, the tab icon
+and the check-in wording are all answered and written under "Decided".
