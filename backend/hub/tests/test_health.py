@@ -227,3 +227,87 @@ async def test_health_profile_and_channel_isolation(poly_stack):
         }))
         err = await recv(ws)
         assert err["type"] == "error" and "channel" in err["text"]
+
+
+async def test_log_health_and_list_health_log_with_meds_and_undo(poly_stack):
+    store = poly_stack.hub.store
+    poly_stack.hub.s.warm_on_sign_in = False
+
+    async with signed_in(poly_stack) as ws:
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [
+                    {
+                        "id": "lh_1",
+                        "type": "function",
+                        "function": {
+                            "name": "log_health",
+                            "arguments": json.dumps({
+                                "kind": "med",
+                                "title": "Evening magnesium",
+                                "value": 400,
+                                "unit": "mg",
+                                "date": "2026-12-17",
+                                "time": "21:00",
+                            }),
+                        },
+                    },
+                    {
+                        "id": "lh_2",
+                        "type": "function",
+                        "function": {
+                            "name": "log_health",
+                            "arguments": json.dumps({
+                                "kind": "water",
+                                "title": "Water bottle",
+                                "value": 16,
+                                "unit": "oz",
+                                "date": "2026-12-17",
+                                "time": "21:05",
+                            }),
+                        },
+                    },
+                    {
+                        "id": "lh_3",
+                        "type": "function",
+                        "function": {
+                            "name": "list_health_log",
+                            "arguments": json.dumps({"date": "2026-12-17"}),
+                        },
+                    },
+                ],
+            },
+            {"think": [], "answer": ["Logged your evening meds and water."]},
+        ]
+        await ws.send(json.dumps({
+            "type": "chat.send",
+            "client_id": str(uuid.uuid4()),
+            "text": "took my magnesium and finished a bottle of water",
+            "mode": "flint",
+            "channel": "health",
+        }))
+        await recv(ws)
+        reply = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+        assert len(reply["changes"]) == 2
+
+        # list_health_log returned both entries in the tool turn.
+        tool_list = next(
+            m for m in reversed(poly_stack.flint.requests[-1]["messages"]) if m["role"] == "tool"
+        )
+        listed = json.loads(tool_list["content"])["entries"]
+        assert [(e["kind"], e["title"], e["value"]) for e in listed] == [
+            ("med", "Evening magnesium", 400.0),
+            ("water", "Water bottle", 16.0),
+        ]
+
+        # Logging a medication creates NO schedule reminders.
+        sched = await store.schedule_items(date(2026, 12, 17), date(2026, 12, 24))
+        assert sched == []
+
+        # Undo removes the med entry.
+        await ws.send(json.dumps({"type": "tool.undo", "id": reply["changes"][0]["id"]}))
+        assert (await recv(ws))["type"] == "tool.undone"
+        remaining = await store.list_health_log(on_date=date(2026, 12, 17))
+        assert [(r["kind"], r["title"]) for r in remaining] == [("water", "Water bottle")]
