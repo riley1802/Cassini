@@ -227,12 +227,31 @@ MIGRATIONS = [
     );
     CREATE INDEX problems_live ON problems (created_at DESC) WHERE deleted_at IS NULL;
     """,
+    # 9: Cassini files and full version history (job 3 step 1).
+    """
+    CREATE TABLE cassini_files (
+        name       text PRIMARY KEY,
+        text       text NOT NULL DEFAULT '',
+        updated_at timestamptz NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE cassini_file_versions (
+        id         bigserial PRIMARY KEY,
+        name       text NOT NULL REFERENCES cassini_files (name) ON DELETE CASCADE,
+        text       text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        who        text NOT NULL CHECK (who IN ('riley', 'cassini', 'dreaming')),
+        why        text NOT NULL DEFAULT ''
+    );
+    CREATE INDEX cassini_file_versions_name ON cassini_file_versions (name, created_at DESC, id DESC);
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
 SCHEDULE_KINDS = ("session", "due", "reminder")
 SEARCH_KINDS = ("messages", "tasks", "schedule", "memories")
 PROBLEM_STATUSES = ("waiting", "approved", "fixing", "fixed", "dismissed")
+FILE_EDITORS = ("riley", "cassini", "dreaming")
 
 
 async def connect(dsn):
@@ -742,6 +761,43 @@ class Store:
             f"SELECT {self._PROBLEM_COLS} FROM problems"
             " WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1",
             limit,
+        )
+
+    # ------------------------------------------------------------ cassini files
+
+    async def get_cassini_file(self, name):
+        return await self.pool.fetchval(
+            "SELECT text FROM cassini_files WHERE name = $1", name
+        )
+
+    async def set_cassini_file(self, name, text, *, who, why=""):
+        if who not in FILE_EDITORS:
+            raise ValueError(f"unknown file editor {who!r}")
+        async with self.pool.acquire() as con, con.transaction():
+            file_row = await con.fetchrow(
+                "INSERT INTO cassini_files (name, text) VALUES ($1, $2)"
+                " ON CONFLICT (name) DO UPDATE SET text = EXCLUDED.text, updated_at = now()"
+                " RETURNING name, text, updated_at",
+                name, text,
+            )
+            ver_row = await con.fetchrow(
+                "INSERT INTO cassini_file_versions (name, text, who, why)"
+                " VALUES ($1, $2, $3, $4) RETURNING id, name, text, created_at, who, why",
+                name, text, who, why or "",
+            )
+        return file_row, ver_row
+
+    async def cassini_file_versions(self, name, limit=50):
+        return await self.pool.fetch(
+            "SELECT id, name, text, created_at, who, why FROM cassini_file_versions"
+            " WHERE name = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+            name, limit,
+        )
+
+    async def get_cassini_file_version(self, version_id):
+        return await self.pool.fetchrow(
+            "SELECT id, name, text, created_at, who, why FROM cassini_file_versions WHERE id = $1",
+            version_id,
         )
 
     # ------------------------------------------------------------ tool changes
