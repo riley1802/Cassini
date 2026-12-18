@@ -8,6 +8,8 @@ import dev.riley.jarvis.data.HealthPlanEntry
 import dev.riley.jarvis.data.HealthPlanStatus
 import dev.riley.jarvis.data.HealthRepository
 import dev.riley.jarvis.data.HealthStats
+import dev.riley.jarvis.data.RecentMeds
+import dev.riley.jarvis.data.RecentMedsStore
 import dev.riley.jarvis.data.health.HealthConnectAvailability
 import dev.riley.jarvis.data.health.HealthConnectReader
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,8 +48,22 @@ class HealthViewModel(
     private val repo: HealthRepository,
     private val healthConnect: HealthConnectReader? = null,
     private val syncHealthConnect: (suspend () -> Int)? = null,
+    private val recentStore: RecentMedsStore? = null,
 ) : ViewModel() {
     private val _needsPermission = MutableStateFlow(false)
+    private val storedMeds = MutableStateFlow(recentStore?.load().orEmpty())
+
+    /** Meds for the Med sheet: today's log first, then the ones remembered from earlier days. */
+    val recentMeds: StateFlow<List<String>> = combine(storedMeds, repo.logs) { stored, logs ->
+        RecentMeds.merge(stored, logs.filter { it.kind == HealthEntryKind.Med }.map { it.title })
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        RecentMeds.merge(
+            storedMeds.value,
+            repo.logs.value.filter { it.kind == HealthEntryKind.Med }.map { it.title },
+        ),
+    )
 
     val ui: StateFlow<HealthUiState> = combine(
         repo.date,
@@ -127,6 +143,15 @@ class HealthViewModel(
 
     fun quickWater(oz: Double = 16.0) {
         repo.quickLog(HealthEntryKind.Water, "Water", value = oz, unit = "oz")
+    }
+
+    /** Logs a med by name and remembers it for the Med sheet. Blank names are ignored. */
+    fun logMed(name: String) {
+        val clean = RecentMeds.clean(name) ?: return
+        repo.quickLog(HealthEntryKind.Med, clean)
+        val next = RecentMeds.remember(storedMeds.value, clean)
+        storedMeds.value = next
+        recentStore?.save(next)
     }
 
     fun clearNotice() = repo.clearNotice()

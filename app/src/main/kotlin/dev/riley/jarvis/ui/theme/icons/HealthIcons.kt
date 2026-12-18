@@ -14,6 +14,34 @@ object HealthIcons {
     val HeartPulse: ImageVector by lazy { buildHeartPulse(filled = false) }
     val HeartPulseFilled: ImageVector by lazy { buildHeartPulse(filled = true) }
 
+    /** A capsule pill on the diagonal, with the line across its middle. */
+    val Pill: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Pill",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            val stroke = SolidColor(Color.Black)
+            path(
+                stroke = stroke,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.38f, 13.38f)
+                lineTo(13.38f, 6.38f)
+                arcTo(3f, 3f, 0f, false, true, 17.62f, 10.62f)
+                lineTo(10.62f, 17.62f)
+                arcTo(3f, 3f, 0f, false, true, 6.38f, 13.38f)
+                close()
+                moveTo(9.88f, 9.88f)
+                lineTo(14.12f, 14.12f)
+            }
+        }.build()
+    }
+
     private fun buildHeartPulse(filled: Boolean): ImageVector = ImageVector.Builder(
         name = if (filled) "HeartPulseFilled" else "HeartPulse",
         defaultWidth = 24.dp,

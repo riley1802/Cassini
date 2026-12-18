@@ -49,8 +49,13 @@ import dev.riley.jarvis.data.Author
 import dev.riley.jarvis.data.ChatMessage
 import dev.riley.jarvis.data.ReplySteps
 import dev.riley.jarvis.data.ToolChange
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
@@ -97,6 +102,7 @@ fun ChatScreen(
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
     onUndoChange: (String) -> Unit = {},
+    aboveChips: (@Composable (room: Dp) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     // Pulling down once the list is at its top (or has nothing in it yet) asks for older messages.
@@ -116,83 +122,97 @@ fun ChatScreen(
     LaunchedEffect(messages.lastOrNull()?.id, lineUnderList) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
-    Column(modifier.fillMaxSize().nestedScroll(olderOnPull).testTag("chatScreen")) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (loadingOlder) {
-                item(key = "loadingOlder") {
+    // The slot floats at the right edge, just above the model chips, in line with the message box.
+    // It is told how much room there is above the chips and may leave itself out when there is none.
+    var bottomPx by remember { mutableIntStateOf(0) }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val bottomDp = with(LocalDensity.current) { bottomPx.toDp() }
+        Column(Modifier.fillMaxSize().nestedScroll(olderOnPull).testTag("chatScreen")) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (loadingOlder) {
+                    item(key = "loadingOlder") {
+                        Text(
+                            "Loading earlier messages…",
+                            style = JarvisTheme.type.caption,
+                            color = JarvisTheme.colors.textTertiary,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("loadingOlder"),
+                        )
+                    }
+                }
+                if (channelName != null) {
+                    item(key = "channel") {
+                        Text(
+                            "#$channelName",
+                            style = JarvisTheme.type.caption,
+                            color = JarvisTheme.colors.textTertiary,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        )
+                    }
+                }
+                items(messages, key = { it.id }) { message ->
+                    Bubble(message, onUndoChange, Modifier.animateItem())
+                }
+            }
+            Column(
+                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (!voice.partial.isNullOrBlank()) {
                     Text(
-                        "Loading earlier messages…",
+                        voice.partial,
                         style = JarvisTheme.type.caption,
-                        color = JarvisTheme.colors.textTertiary,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("loadingOlder"),
+                        color = JarvisTheme.colors.textSecondary,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp).testTag("voicePartial"),
+                    )
+                }
+                if (voice.micOff) {
+                    Text(
+                        stringResource(R.string.mic_off),
+                        style = JarvisTheme.type.caption,
+                        color = JarvisTheme.colors.textSecondary,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp).testTag("micOff"),
                     )
                 }
             }
-            if (channelName != null) {
-                item(key = "channel") {
-                    Text(
-                        "#$channelName",
-                        style = JarvisTheme.type.caption,
-                        color = JarvisTheme.colors.textTertiary,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    )
+            if (error != null) {
+                LaunchedEffect(error) {
+                    delay(ErrorShownMs)
+                    onDismissError()
                 }
-            }
-            items(messages, key = { it.id }) { message ->
-                Bubble(message, onUndoChange, Modifier.animateItem())
-            }
-        }
-        Column(
-            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (!voice.partial.isNullOrBlank()) {
                 Text(
-                    voice.partial,
+                    error,
                     style = JarvisTheme.type.caption,
-                    color = JarvisTheme.colors.textSecondary,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp).testTag("voicePartial"),
+                    color = JarvisTheme.colors.danger,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(4.dp).testTag("chatError"),
                 )
             }
-            if (voice.micOff) {
-                Text(
-                    stringResource(R.string.mic_off),
-                    style = JarvisTheme.type.caption,
-                    color = JarvisTheme.colors.textSecondary,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp).testTag("micOff"),
+            Column(Modifier.onSizeChanged { bottomPx = it.height }) {
+                ModeSwitch(mode, onMode)
+                PendingAttachments(pending, importing, onRemoveAttachment)
+                InputRow(
+                    draft = draft,
+                    canSend = (draft.isNotBlank() || pending.isNotEmpty()) && importing == 0,
+                    voice = voice,
+                    onDraftChange = onDraftChange,
+                    onSend = onSend,
+                    onAdd = onAdd,
+                    onStartVoice = onStartVoice,
+                    onToggleMute = onToggleMute,
+                    onEndVoice = onEndVoice,
                 )
             }
         }
-        if (error != null) {
-            LaunchedEffect(error) {
-                delay(ErrorShownMs)
-                onDismissError()
+        if (aboveChips != null) {
+            // The message box sits 12 dp in from the screen edge; the buttons line up with it.
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = bottomDp)) {
+                aboveChips(this@BoxWithConstraints.maxHeight - bottomDp)
             }
-            Text(
-                error,
-                style = JarvisTheme.type.caption,
-                color = JarvisTheme.colors.danger,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(4.dp).testTag("chatError"),
-            )
         }
-        ModeSwitch(mode, onMode)
-        PendingAttachments(pending, importing, onRemoveAttachment)
-        InputRow(
-            draft = draft,
-            canSend = (draft.isNotBlank() || pending.isNotEmpty()) && importing == 0,
-            voice = voice,
-            onDraftChange = onDraftChange,
-            onSend = onSend,
-            onAdd = onAdd,
-            onStartVoice = onStartVoice,
-            onToggleMute = onToggleMute,
-            onEndVoice = onEndVoice,
-        )
     }
 }
 

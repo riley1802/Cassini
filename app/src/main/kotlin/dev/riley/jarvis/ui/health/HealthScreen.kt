@@ -59,16 +59,13 @@ private val TIME_24 = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 private val DATE_HDR = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
 
 /**
- * The Health tab: quick Meal / Snack / Water logging, conditional Health Connect summary +
- * one-time permission grant, today's plan + logged timeline, and the dedicated Health chat
- * where health.md is always in context.
+ * The Health tab: today's plan + logged timeline, the conditional Health Connect summary and
+ * one-time permission grant, and the dedicated Health chat where health.md is always in context.
+ * The round log buttons (W, S, M, pill) float over the chat's right edge; see [HealthLogButtons].
  */
 @Composable
 fun HealthScreen(
     ui: HealthUiState,
-    onQuickMeal: () -> Unit,
-    onQuickSnack: () -> Unit,
-    onQuickWater: () -> Unit,
     onRefresh: () -> Unit = {},
     onDismissNotice: () -> Unit = {},
     onConnectHealthConnect: () -> Unit = {},
@@ -124,26 +121,6 @@ fun HealthScreen(
 
             Spacer(Modifier.height(10.dp))
             Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                QuickLogChip("Meal", Modifier.weight(1f).testTag("quickLogMeal"), onClick = onQuickMeal)
-                QuickLogChip("Snack", Modifier.weight(1f).testTag("quickLogSnack"), onClick = onQuickSnack)
-                QuickLogChip("Water", Modifier.weight(1f).testTag("quickLogWater"), onClick = onQuickWater)
-            }
-
-            if (ui.needsHealthConnectPermission) {
-                Spacer(Modifier.height(10.dp))
-                HealthConnectPrompt(onConnect = onConnectHealthConnect)
-            }
-
-            if (ui.stats.hasAny) {
-                Spacer(Modifier.height(10.dp))
-                HealthStatsStrip(ui.stats)
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Row(
                 Modifier
                     .fillMaxWidth()
                     .pressable(onClick = { timelineExpanded = !timelineExpanded }, role = Role.Button)
@@ -195,6 +172,16 @@ fun HealthScreen(
                     }
                 }
             }
+
+            if (ui.needsHealthConnectPermission) {
+                Spacer(Modifier.height(10.dp))
+                HealthConnectPrompt(onConnect = onConnectHealthConnect)
+            }
+
+            if (ui.stats.hasAny) {
+                Spacer(Modifier.height(10.dp))
+                HealthStatsStrip(ui.stats)
+            }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -219,30 +206,6 @@ fun HealthScreen(
         Box(Modifier.weight(1f).fillMaxWidth().testTag("healthChatSection")) {
             chatContent()
         }
-    }
-}
-
-@Composable
-private fun QuickLogChip(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val c = JarvisTheme.colors
-    Row(
-        modifier
-            .height(38.dp)
-            .clip(PILL_SHAPE)
-            .background(metal(c.steelTop, c.steelBottom))
-            .border(1.dp, c.outline, PILL_SHAPE)
-            .pressable(onClick = onClick, role = Role.Button),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(c.health))
-        Spacer(Modifier.width(6.dp))
-        Text(
-            "+ $label",
-            style = JarvisTheme.type.bodyStrong,
-            color = c.textPrimary,
-            maxLines = 1,
-        )
     }
 }
 

@@ -12,6 +12,8 @@ import dev.riley.jarvis.data.FakeVoiceController
 import dev.riley.jarvis.data.FakeWorkspaceRepository
 import dev.riley.jarvis.data.FakeHealthRepository
 import dev.riley.jarvis.data.HealthRepository
+import dev.riley.jarvis.data.PrefsRecentMedsStore
+import dev.riley.jarvis.data.RecentMedsStore
 import dev.riley.jarvis.data.ScheduleRepository
 import dev.riley.jarvis.data.SettingsRepository
 import dev.riley.jarvis.data.TaskRepository
@@ -60,6 +62,8 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     val chat: ChatRepository = hubChat ?: FakeChatRepository(appScope)
     val tasks: TaskRepository = if (sampleData) FakeTaskRepository() else HubTaskRepository(hub, appScope)
     val schedule: ScheduleRepository = if (sampleData) FakeScheduleRepository() else HubScheduleRepository(hub, appScope)
+    val recentMeds: RecentMedsStore =
+        PrefsRecentMedsStore(context.applicationContext.getSharedPreferences("health", Context.MODE_PRIVATE))
     val health: HealthRepository = if (sampleData) FakeHealthRepository() else HubHealthRepository(hub, appScope)
     val workspace: WorkspaceRepository = FakeWorkspaceRepository()
     val settings: SettingsRepository = FakeSettingsRepository()

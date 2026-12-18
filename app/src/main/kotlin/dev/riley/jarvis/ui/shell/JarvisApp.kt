@@ -55,7 +55,10 @@ import dev.riley.jarvis.ui.settings.SettingsViewModel
 import dev.riley.jarvis.ui.schedule.AddScheduleContent
 import dev.riley.jarvis.ui.schedule.ScheduleScreen
 import dev.riley.jarvis.ui.schedule.ScheduleViewModel
+import androidx.compose.ui.unit.Dp
+import dev.riley.jarvis.ui.health.HealthLogButtons
 import dev.riley.jarvis.ui.health.HealthScreen
+import dev.riley.jarvis.ui.health.MedSheetContent
 import dev.riley.jarvis.ui.health.HealthViewModel
 import androidx.health.connect.client.PermissionController
 import dev.riley.jarvis.ui.tasks.TasksScreen
@@ -64,7 +67,7 @@ import dev.riley.jarvis.ui.theme.JarvisMotion
 import dev.riley.jarvis.ui.theme.JarvisTheme
 
 /** Which sheet, if any, is over the page. Only one at a time, like the reference. */
-enum class Overlay { None, Settings, AddToChat, AddSchedule }
+enum class Overlay { None, Settings, AddToChat, AddSchedule, LogMed }
 
 /**
  * The whole app: drawer underneath, the tabbed page on top, sheets above that.
@@ -77,7 +80,7 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
         ChatViewModel(graph.chat, graph.voice, graph.attachments, initialChannelId = Channel.HEALTH_ID)
     }
     val healthVm = viewModel {
-        HealthViewModel(graph.health, graph.healthConnect, graph::syncHealthConnect)
+        HealthViewModel(graph.health, graph.healthConnect, graph::syncHealthConnect, graph.recentMeds)
     }
     val tasksVm = viewModel { TasksViewModel(graph.tasks) }
     val settingsVm = viewModel { SettingsViewModel(graph.settings) }
@@ -167,6 +170,7 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                             healthChatVm = healthChatVm,
                             requiredHealthPermissions = graph.healthConnect?.requiredPermissions.orEmpty(),
                             onAddToChat = { overlay = Overlay.AddToChat },
+                            onLogMed = { overlay = Overlay.LogMed },
                         )
                     }
                 }
@@ -185,6 +189,14 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                 onCamera = { close(); pickers.camera() },
                 onPhotos = { close(); pickers.photos() },
                 onFiles = { close(); pickers.files() },
+            )
+        }
+        JarvisSheet(overlay == Overlay.LogMed, onDismiss = close, fullHeight = false, tag = "medSheet") {
+            val recent by healthVm.recentMeds.collectAsStateWithLifecycle()
+            MedSheetContent(
+                recent = recent,
+                onLog = { healthVm.logMed(it); close() },
+                onClose = close,
             )
         }
         JarvisSheet(overlay == Overlay.AddSchedule, onDismiss = close, fullHeight = false, tag = "addScheduleSheet") {
@@ -208,7 +220,12 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
 }
 
 @Composable
-private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) {
+private fun ChatTab(
+    vm: ChatViewModel,
+    channelName: String?,
+    aboveChips: (@Composable (Dp) -> Unit)? = null,
+    onAdd: () -> Unit,
+) {
     val messages by vm.messages.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
     val voice by vm.voiceState.collectAsStateWithLifecycle()
@@ -249,6 +266,7 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
         onMode = vm::setMode,
         loadingOlder = loadingOlder,
         onLoadOlder = vm::loadOlder,
+        aboveChips = aboveChips,
         onUndoChange = vm::undoChange,
     )
 }
@@ -297,6 +315,7 @@ private fun HealthTab(
     healthChatVm: ChatViewModel,
     requiredHealthPermissions: Set<String>,
     onAddToChat: () -> Unit,
+    onLogMed: () -> Unit,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val askPermissions = rememberLauncherForActivityResult(
@@ -306,9 +325,6 @@ private fun HealthTab(
     }
     HealthScreen(
         ui = ui,
-        onQuickMeal = { vm.quickMeal() },
-        onQuickSnack = { vm.quickSnack() },
-        onQuickWater = { vm.quickWater() },
         onRefresh = vm::refresh,
         onDismissNotice = vm::clearNotice,
         onConnectHealthConnect = {
@@ -317,7 +333,20 @@ private fun HealthTab(
             }
         },
         chatContent = {
-            ChatTab(healthChatVm, channelName = null, onAdd = onAddToChat)
+            ChatTab(
+                healthChatVm,
+                channelName = null,
+                onAdd = onAddToChat,
+                aboveChips = { room ->
+                    HealthLogButtons(
+                        room = room,
+                        onWater = { vm.quickWater() },
+                        onSnack = { vm.quickSnack() },
+                        onMeal = { vm.quickMeal() },
+                        onMed = onLogMed,
+                    )
+                },
+            )
         },
     )
 }
