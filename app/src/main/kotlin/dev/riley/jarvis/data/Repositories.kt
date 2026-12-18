@@ -101,7 +101,11 @@ interface HealthRepository {
     val logs: StateFlow<List<HealthLogItem>>
     val synced: StateFlow<Boolean>
     val notice: StateFlow<String?>
+    /** Meds he has logged before, newest first, one per name. Filled by [refreshRecentMeds]. */
+    val recentMeds: StateFlow<List<String>>
     fun refresh(date: java.time.LocalDate? = null)
+    /** Asks the hub for the med history (all days, chat-logged ones included). */
+    fun refreshRecentMeds() {}
     fun quickLog(
         kind: HealthEntryKind,
         title: String,

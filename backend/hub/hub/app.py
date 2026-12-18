@@ -40,6 +40,8 @@ from .voice import Voice
 MAX_TEXT = 20000
 MAX_TITLE = 500
 MAX_NOTE = 2000
+HEALTH_MEDS_DEFAULT = 8
+HEALTH_MEDS_MAX = 20
 SCHEDULE_DAYS = 7  # how far ahead schedule.list looks unless the app asks
 MAX_SCHEDULE_DAYS = 62
 HISTORY_PAGE = 30  # messages per chat.history page unless the app asks for another size
@@ -337,6 +339,8 @@ class Hub:
             await self.health_get(ws, msg)
         elif kind == "health.log.add":
             await self.health_log_add(ws, msg)
+        elif kind == "health.meds.get":
+            await self.health_meds_get(ws, msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
 
@@ -598,6 +602,17 @@ class Hub:
         else:
             day = self.now().astimezone(db.HEALTH_TZ).date()
         await ws.send_json(await self._health_day_payload(day))
+
+    async def health_meds_get(self, ws, msg):
+        """The meds Riley has logged, newest first, one per name, for the app's Med sheet."""
+        limit = msg.get("limit", HEALTH_MEDS_DEFAULT)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= HEALTH_MEDS_MAX:
+            raise BadRequest(f"limit must be a whole number from 1 to {HEALTH_MEDS_MAX}")
+        rows = await self.store.recent_health_meds(limit)
+        await ws.send_json({
+            "type": "health.meds",
+            "meds": [{"title": r["title"], "last_at": db._iso(r["logged_at"])} for r in rows],
+        })
 
     async def health_log_add(self, ws, msg):
         """Logs a quick-tap button entry from the Health tab safely by client_id."""

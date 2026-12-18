@@ -53,17 +53,23 @@ class HealthViewModel(
     private val _needsPermission = MutableStateFlow(false)
     private val storedMeds = MutableStateFlow(recentStore?.load().orEmpty())
 
-    /** Meds for the Med sheet: today's log first, then the ones remembered from earlier days. */
-    val recentMeds: StateFlow<List<String>> = combine(storedMeds, repo.logs) { stored, logs ->
-        RecentMeds.merge(stored, logs.filter { it.kind == HealthEntryKind.Med }.map { it.title })
+    /**
+     * Meds for the Med sheet: today's log first, then the hub's full history (every day, chat-logged
+     * ones too), then the few remembered on this phone, which still show when the hub is out of reach.
+     */
+    val recentMeds: StateFlow<List<String>> = combine(storedMeds, repo.recentMeds, repo.logs) { stored, history, logs ->
+        RecentMeds.merge(history + stored, logs.filter { it.kind == HealthEntryKind.Med }.map { it.title })
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
         RecentMeds.merge(
-            storedMeds.value,
+            repo.recentMeds.value + storedMeds.value,
             repo.logs.value.filter { it.kind == HealthEntryKind.Med }.map { it.title },
         ),
     )
+
+    /** The Med sheet is opening: ask the hub for the history again. */
+    fun onMedSheetOpened() = repo.refreshRecentMeds()
 
     val ui: StateFlow<HealthUiState> = combine(
         repo.date,

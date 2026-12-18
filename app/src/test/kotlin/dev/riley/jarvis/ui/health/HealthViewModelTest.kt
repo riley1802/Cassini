@@ -124,4 +124,37 @@ class HealthViewModelTest {
         vm.logMed("   ")
         assertEquals(before, repo.logs.value.size)
     }
+
+    @Test
+    fun medSheetShowsTheHubsFullHistoryAfterTodaysAndAsksForItWhenOpened() = runTest(dispatcher) {
+        val frames = kotlinx.coroutines.flow.MutableSharedFlow<dev.riley.jarvis.data.hub.HubIn>(extraBufferCapacity = 8)
+        val sent = mutableListOf<dev.riley.jarvis.data.hub.HubOut>()
+        val repo = dev.riley.jarvis.data.hub.HubHealthRepository(
+            frames = frames,
+            send = { sent += it; true },
+            sendQueued = {},
+            scope = backgroundScope,
+            todayProvider = { day },
+        )
+        val store = object : RecentMedsStore {
+            override fun load() = listOf("vitamin d", "old phone-only med")
+            override fun save(meds: List<String>) {}
+        }
+        val vm = HealthViewModel(repo = repo, recentStore = store)
+
+        vm.onMedSheetOpened()
+        assertTrue(sent.last() is dev.riley.jarvis.data.hub.HubOut.HealthMedsGet)
+
+        frames.emit(
+            dev.riley.jarvis.data.hub.HubIn.HealthMeds(
+                listOf(
+                    dev.riley.jarvis.data.hub.HubHealthMed("2 ibuprofen", "t1"),
+                    dev.riley.jarvis.data.hub.HubHealthMed("Vitamin D", "t2"),
+                ),
+            ),
+        )
+        // The hub's history first (from every day, chat-logged ones included), then what only this
+        // phone remembers, with no second "vitamin d".
+        assertEquals(listOf("2 ibuprofen", "Vitamin D", "old phone-only med"), vm.recentMeds.value)
+    }
 }

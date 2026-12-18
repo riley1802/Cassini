@@ -43,6 +43,10 @@ chat looks it up only when needed.
   button. It shows the meds he took recently (tap one to log it again) and a
   way to type a new med. Chat logging works too: "took 2 ibuprofen" is logged
   as a med. Still no schedule and no reminders.
+- Med history (Riley, Dec 18, "Full history"): the Med sheet's recent list reads
+  every med he ever logged from the hub, chat-logged ones included, newest
+  first with no repeats (`health.meds.get` / `health.meds`, `PROTOCOL.md`). The
+  phone's own short list is only a fallback when the hub can't be reached.
 - Button layout (Riley's later answer, Dec 17): **Meal, Snack, Water and Med**
   stack vertically at the bottom right, above the Health tab's spot in the
   bottom bar. They show on the Health tab only.

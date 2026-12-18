@@ -552,3 +552,48 @@ async def test_health_get_and_health_log_add_websocket_roundtrip(stack):
         events = await until(ws, lambda e: e["type"] == "health.day")
         assert len(events[-1]["logs"]) == 1
         assert events[-1]["logs"][0]["title"] == "Meal"
+
+
+async def test_recent_health_meds_are_distinct_newest_first_and_skip_undone(dsn):
+    pool = await db.connect(dsn)
+    store = db.Store(pool)
+    try:
+        d1, d2, d3 = date(2026, 12, 10), date(2026, 12, 12), date(2026, 12, 14)
+        await store.add_health_log("med", "Ibuprofen", on_date=d1, at_time=time(9, 0), source="chat")
+        await store.add_health_log("med", "vitamin d", on_date=d2, at_time=time(8, 0), source="button")
+        # The same med again, other case and spacing: one row, carrying the newest spelling.
+        await store.add_health_log("med", " ibuprofen ", on_date=d3, at_time=time(7, 30), source="button")
+        gone = await store.add_health_log("med", "melatonin", on_date=d3, at_time=time(22, 0), source="chat")
+        await store.delete_health_log(gone["id"])
+        # Not meds, and a blank one.
+        await store.add_health_log("meal", "Breakfast", on_date=d3, at_time=time(8, 0), source="button")
+        await store.add_health_log("med", "   ", on_date=d3, at_time=time(9, 0), source="button")
+
+        rows = await store.recent_health_meds(8)
+        assert [r["title"] for r in rows] == [" ibuprofen ", "vitamin d"]
+        assert [r["title"] for r in await store.recent_health_meds(1)] == [" ibuprofen "]
+    finally:
+        await pool.close()
+
+
+async def test_health_meds_get_websocket_roundtrip(stack):
+    store = stack.hub.store
+    day = date(2026, 12, 27)
+    await store.add_health_log("med", "2 ibuprofen", on_date=day, at_time=time(9, 0), source="chat")
+    await store.add_health_log("med", "vitamin d", on_date=day, at_time=time(10, 0), source="button")
+
+    async with signed_in(stack) as ws:
+        await ws.send(json.dumps({"type": "health.meds.get"}))
+        ev = await until(ws, lambda e: e["type"] == "health.meds")
+        meds = ev[-1]["meds"]
+        assert [m["title"] for m in meds] == ["vitamin d", "2 ibuprofen"]
+        assert all(m["last_at"] for m in meds)
+
+        await ws.send(json.dumps({"type": "health.meds.get", "limit": 1}))
+        ev = await until(ws, lambda e: e["type"] == "health.meds")
+        assert [m["title"] for m in ev[-1]["meds"]] == ["vitamin d"]
+
+        for bad in (0, 21, "3", True):
+            await ws.send(json.dumps({"type": "health.meds.get", "limit": bad}))
+            err = await until(ws, lambda e: e["type"] == "error")
+            assert err[-1]["for"] == "health.meds.get"
