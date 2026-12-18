@@ -21,6 +21,7 @@ AGENTS = [
     ("flint", "model", "Flint on Minty"),
     ("phone-fast", "model", "Phone fast model (LFM3-1.7B)"),
     ("phone-smart", "model", "Phone smart model (Spark-X2.6-4B)"),
+    ("dreaming", "service", "Nightly dreaming"),
 ]
 
 MODES = ("auto", "fast", "smart", "flint")
@@ -257,6 +258,24 @@ MIGRATIONS = [
         search     tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
     );
     CREATE INDEX opinions_search ON opinions USING GIN (search);
+    """,
+    # 11: nightly dreaming runs and tool_changes link (job 4 step 1).
+    """
+    CREATE TABLE dream_runs (
+        id              uuid PRIMARY KEY,
+        dream_date      date NOT NULL UNIQUE,
+        status          text NOT NULL CHECK (status IN ('running', 'ran', 'skipped', 'failed')),
+        reason          text,
+        summary         text,
+        started_at      timestamptz NOT NULL DEFAULT now(),
+        finished_at     timestamptz,
+        summary_sent_at timestamptz,
+        summary_msg_id  uuid REFERENCES messages (id) ON DELETE SET NULL
+    );
+
+    ALTER TABLE tool_changes
+        ADD COLUMN dream_run_id uuid REFERENCES dream_runs (id) ON DELETE SET NULL;
+    CREATE INDEX tool_changes_dream ON tool_changes (dream_run_id, created_at);
     """,
 ]
 
@@ -923,16 +942,18 @@ class Store:
 
     # ------------------------------------------------------------ tool changes
 
-    _CHANGE_COLS = "id, message_id, actor, tool, kind, target_id, summary, before, after, undone_at, created_at"
+    _CHANGE_COLS = "id, message_id, dream_run_id, actor, tool, kind, target_id, summary, before, after, undone_at, created_at"
 
     async def record_tool_change(self, tool, kind, summary, *, target_id=None,
-                                 before=None, after=None, message_id=None, actor="flint"):
+                                 before=None, after=None, message_id=None,
+                                 dream_run_id=None, actor="flint"):
         cid = uuid.uuid4()
         mid = _uuid(message_id) if message_id is not None else None
+        did = _uuid(dream_run_id) if dream_run_id is not None else None
         return await self.pool.fetchrow(
-            "INSERT INTO tool_changes (id, message_id, actor, tool, kind, target_id, summary, before, after)"
-            f" VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING {self._CHANGE_COLS}",
-            cid, mid, actor, tool, kind, target_id, summary, before, after,
+            "INSERT INTO tool_changes (id, message_id, dream_run_id, actor, tool, kind, target_id, summary, before, after)"
+            f" VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {self._CHANGE_COLS}",
+            cid, mid, did, actor, tool, kind, target_id, summary, before, after,
         )
 
     async def get_tool_change(self, change_id):
@@ -940,16 +961,78 @@ class Store:
             f"SELECT {self._CHANGE_COLS} FROM tool_changes WHERE id = $1", _uuid(change_id)
         )
 
-    async def list_tool_changes(self, message_id=None, limit=50):
+    async def list_tool_changes(self, message_id=None, dream_run_id=None, limit=50):
         if message_id is not None:
             return await self.pool.fetch(
                 f"SELECT {self._CHANGE_COLS} FROM tool_changes WHERE message_id = $1"
                 " ORDER BY created_at, id LIMIT $2",
                 _uuid(message_id), limit,
             )
+        if dream_run_id is not None:
+            return await self.pool.fetch(
+                f"SELECT {self._CHANGE_COLS} FROM tool_changes WHERE dream_run_id = $1"
+                " ORDER BY created_at, id LIMIT $2",
+                _uuid(dream_run_id), limit,
+            )
         return await self.pool.fetch(
             f"SELECT {self._CHANGE_COLS} FROM tool_changes ORDER BY created_at DESC, id DESC LIMIT $1",
             limit,
+        )
+
+    # ------------------------------------------------------------ dreaming
+
+    _DREAM_COLS = "id, dream_date, status, reason, summary, started_at, finished_at, summary_sent_at, summary_msg_id"
+
+    async def messages_between(self, start, end, channel="everything"):
+        return await self.pool.fetch(
+            "SELECT id, chat_id, author, text, created_at FROM messages"
+            " WHERE channel_id = $1 AND created_at >= $2 AND created_at < $3"
+            " ORDER BY created_at ASC, id ASC",
+            channel, start, end,
+        )
+
+    async def latest_chat_id(self, channel="everything"):
+        return await self.pool.fetchval(
+            "SELECT id FROM chats WHERE channel_id = $1 ORDER BY updated_at DESC, created_at DESC LIMIT 1",
+            channel,
+        )
+
+    async def get_dream_run(self, dream_date):
+        return await self.pool.fetchrow(
+            f"SELECT {self._DREAM_COLS} FROM dream_runs WHERE dream_date = $1",
+            dream_date,
+        )
+
+    async def start_dream_run(self, dream_date, *, status="running", reason=None):
+        """Inserts today's dream_runs row if none exists yet; returns the row or None if already present."""
+        return await self.pool.fetchrow(
+            "INSERT INTO dream_runs (id, dream_date, status, reason)"
+            " VALUES ($1, $2, $3, $4)"
+            " ON CONFLICT (dream_date) DO NOTHING"
+            f" RETURNING {self._DREAM_COLS}",
+            uuid.uuid4(), dream_date, status, reason,
+        )
+
+    async def finish_dream_run(self, run_id, *, status, reason=None, summary=None):
+        return await self.pool.fetchrow(
+            "UPDATE dream_runs SET status = $2, reason = $3, summary = $4, finished_at = now()"
+            f" WHERE id = $1 RETURNING {self._DREAM_COLS}",
+            _uuid(run_id), status, reason, summary,
+        )
+
+    async def pending_morning_summary(self):
+        return await self.pool.fetchrow(
+            f"SELECT {self._DREAM_COLS} FROM dream_runs"
+            " WHERE status = 'ran' AND summary_sent_at IS NULL"
+            " ORDER BY dream_date DESC LIMIT 1",
+        )
+
+    async def mark_morning_summary_sent(self, run_id, message_id=None):
+        mid = _uuid(message_id) if message_id is not None else None
+        return await self.pool.fetchrow(
+            "UPDATE dream_runs SET summary_sent_at = now(), summary_msg_id = $2"
+            f" WHERE id = $1 AND summary_sent_at IS NULL RETURNING {self._DREAM_COLS}",
+            _uuid(run_id), mid,
         )
 
     async def mark_tool_change_undone(self, change_id):

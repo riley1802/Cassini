@@ -22,6 +22,7 @@ class ToolContext:
     store: object
     chat_id: object = None
     message_id: object = None
+    dream_run_id: object = None
     emit: object = None
     actor: str = "flint"
     used_dates: set = field(default_factory=set)
@@ -40,6 +41,7 @@ class ToolContext:
             before=before,
             after=after,
             message_id=self.message_id,
+            dream_run_id=self.dream_run_id,
             actor=self.actor,
         )
         self.changes.append({"id": str(row["id"]), "kind": kind, "summary": summary, "undone": False})
