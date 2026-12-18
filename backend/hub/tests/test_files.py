@@ -145,3 +145,32 @@ async def test_edit_user_soul_opinion_tools_and_undo(poly_stack):
     assert await store.search("Orange", kind="opinions") == []
 
 
+async def test_soul_seed_loads_once_and_never_overwrites_or_reads_again(dsn, monkeypatch):
+    from hub.app import Hub, Settings
+
+    seed_text = prompts.PROMPTS_DIR.joinpath("soul-seed.md").read_text(encoding="utf-8").strip()
+    h1 = Hub(Settings({"JARVIS_DB_DSN": dsn, "JARVIS_FLINT_URL": ""}))
+    await h1.startup()
+    try:
+        assert await h1.store.get_cassini_file("soul.md") == seed_text
+        versions = await h1.store.cassini_file_versions("soul.md")
+        assert len(versions) == 1
+        assert versions[0]["who"] == "riley"
+
+        await h1.store.set_cassini_file("soul.md", "Edited soul text.", who="cassini", why="grown")
+    finally:
+        await h1.shutdown()
+
+    def must_not_read():
+        raise AssertionError("soul-seed.md must never be read once soul.md exists")
+
+    monkeypatch.setattr(prompts, "load_soul_seed", must_not_read)
+    h2 = Hub(Settings({"JARVIS_DB_DSN": dsn, "JARVIS_FLINT_URL": ""}))
+    await h2.startup()
+    try:
+        assert await h2.store.get_cassini_file("soul.md") == "Edited soul text."
+    finally:
+        await h2.shutdown()
+
+
+

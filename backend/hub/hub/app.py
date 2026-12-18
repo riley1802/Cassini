@@ -114,6 +114,10 @@ class Hub:
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, read=600.0), trust_env=False)
         self.store = db.Store(await db.connect(self.s.db_dsn))
+        if await self.store.get_cassini_file("soul.md") is None:
+            await self.store.set_cassini_file(
+                "soul.md", prompts.load_soul_seed(), who="riley", why="Initial soul.md seed"
+            )
         self.auth = Auth(self.store.pool, self.s.rp_id, self.s.app_certs)
         self.flint = Flint(
             self.s.flint_url,
