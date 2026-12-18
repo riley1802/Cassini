@@ -65,6 +65,9 @@ data class HubHealthLogItem(
     val source: String,
 )
 
+/** One med from the hub's history: its name as last written, and when it was last logged. */
+data class HubHealthMed(val title: String, val lastAt: String)
+
 data class HubHealthPlanItem(
     val id: String,
     val kind: String,
@@ -153,6 +156,8 @@ sealed interface HubIn {
         val checkins: List<HubHealthCheckin>,
     ) : HubIn
     data class HealthLogAck(val clientId: String, val entry: HubHealthLogItem) : HubIn
+    /** The meds ever logged, newest first, one per name: the answer to [HubOut.HealthMedsGet]. */
+    data class HealthMeds(val meds: List<HubHealthMed>) : HubIn
     data class HealthCheckin(
         val id: String,
         val kind: String,
@@ -267,6 +272,10 @@ sealed interface HubIn {
                     plan = o.optJSONArray("plan").objects().mapNotNull(::healthPlanItem),
                     logs = o.optJSONArray("logs").objects().mapNotNull(::healthLogItem),
                     checkins = o.optJSONArray("checkins").objects().mapNotNull(::healthCheckin),
+                )
+                "health.meds" -> HealthMeds(
+                    o.optJSONArray("meds").objects().map { HubHealthMed(it.optString("title"), it.optString("last_at")) }
+                        .filter { it.title.isNotBlank() },
                 )
                 "health.log.ack" -> healthLogItem(o.optJSONObject("entry"))
                     ?.let { HealthLogAck(o.optString("client_id"), it) } ?: Unknown(type)
@@ -537,6 +546,11 @@ sealed interface HubOut {
     data class HealthGet(val date: String? = null) : HubOut {
         override val type = "health.get"
         override fun fields(o: JSONObject) { if (date != null) o.put("date", date) }
+    }
+    /** Asks for the meds ever logged (newest first, one per name). Answered with `health.meds`. */
+    data class HealthMedsGet(val limit: Int? = null) : HubOut {
+        override val type = "health.meds.get"
+        override fun fields(o: JSONObject) { if (limit != null) o.put("limit", limit) }
     }
     data class HealthLogAdd(
         override val clientId: String,

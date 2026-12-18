@@ -288,4 +288,20 @@ class HubProtocolTest {
         ) as HubIn.ChatReply
         assertEquals("health", hReply.channel)
     }
+
+    @Test
+    fun medHistoryRequestAndAnswerRoundTrip() {
+        val out = JSONObject(HubOut.HealthMedsGet().encode())
+        assertEquals("health.meds.get", out.getString("type"))
+        assertFalse(out.has("limit"))
+        assertEquals(5, JSONObject(HubOut.HealthMedsGet(5).encode()).getInt("limit"))
+
+        val answer = HubIn.parse(
+            """{"type":"health.meds","meds":[{"title":"2 ibuprofen","last_at":"2026-12-18T15:00:00Z"},""" +
+                """{"title":"vitamin d","last_at":"2026-12-12T14:00:00Z"},{"title":"  ","last_at":"x"}]}""",
+        ) as HubIn.HealthMeds
+        assertEquals(listOf("2 ibuprofen", "vitamin d"), answer.meds.map { it.title })
+        assertEquals("2026-12-18T15:00:00Z", answer.meds.first().lastAt)
+        assertTrue((HubIn.parse("""{"type":"health.meds"}""") as HubIn.HealthMeds).meds.isEmpty())
+    }
 }

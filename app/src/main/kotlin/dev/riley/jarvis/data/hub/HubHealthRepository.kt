@@ -47,6 +47,9 @@ class HubHealthRepository(
     private val _notice = MutableStateFlow<String?>(null)
     override val notice: StateFlow<String?> = _notice.asStateFlow()
 
+    private val _recentMeds = MutableStateFlow<List<String>>(emptyList())
+    override val recentMeds: StateFlow<List<String>> = _recentMeds.asStateFlow()
+
     /** Quick-logged items waiting for `health.log.ack` / `health.day`, keyed by client id. */
     private val pendingLogs = LinkedHashMap<String, HealthLogItem>()
 
@@ -61,6 +64,10 @@ class HubHealthRepository(
             _notice.value = null
         }
         send(HubOut.HealthGet(target.toString()))
+    }
+
+    override fun refreshRecentMeds() {
+        send(HubOut.HealthMedsGet())
     }
 
     override fun quickLog(
@@ -122,6 +129,7 @@ class HubHealthRepository(
                 _logs.value = serverLogs + pending
                 _synced.value = true
             }
+            is HubIn.HealthMeds -> _recentMeds.value = frame.meds.map { it.title }
             is HubIn.HealthLogAck -> {
                 pendingLogs.remove(frame.clientId)
                 val localId = LOCAL_PREFIX + frame.clientId

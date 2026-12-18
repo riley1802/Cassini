@@ -86,4 +86,26 @@ class HubHealthRepositoryTest {
         frames.emit(HubIn.HealthSynced(count = 2))
         assertTrue(direct.last() is HubOut.HealthGet)
     }
+
+    @Test
+    fun medHistoryIsAskedForOnRequestAndKeptFromTheHubsAnswer() = runTest(UnconfinedTestDispatcher()) {
+        val repo = HubHealthRepository(
+            frames = frames,
+            send = { direct += it; true },
+            sendQueued = { queued += it },
+            scope = backgroundScope,
+            todayProvider = { today },
+        )
+        assertTrue(repo.recentMeds.value.isEmpty())
+
+        repo.refreshRecentMeds()
+        assertTrue(direct.single() is HubOut.HealthMedsGet)
+
+        frames.emit(HubIn.HealthMeds(listOf(HubHealthMed("2 ibuprofen", "t1"), HubHealthMed("vitamin d", "t2"))))
+        assertEquals(listOf("2 ibuprofen", "vitamin d"), repo.recentMeds.value)
+
+        // A newer answer replaces the list.
+        frames.emit(HubIn.HealthMeds(listOf(HubHealthMed("melatonin", "t3"))))
+        assertEquals(listOf("melatonin"), repo.recentMeds.value)
+    }
 }

@@ -170,7 +170,10 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                             healthChatVm = healthChatVm,
                             requiredHealthPermissions = graph.healthConnect?.requiredPermissions.orEmpty(),
                             onAddToChat = { overlay = Overlay.AddToChat },
-                            onLogMed = { overlay = Overlay.LogMed },
+                            onLogMed = {
+                                healthVm.onMedSheetOpened()
+                                overlay = Overlay.LogMed
+                            },
                         )
                     }
                 }

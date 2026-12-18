@@ -242,6 +242,7 @@ class FakeHealthRepository(
     override val synced: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
     private val _notice = MutableStateFlow<String?>(null)
     override val notice: StateFlow<String?> = _notice.asStateFlow()
+    override val recentMeds: StateFlow<List<String>> = MutableStateFlow<List<String>>(emptyList()).asStateFlow()
 
     override fun refresh(date: java.time.LocalDate?) {
         if (date != null) _date.value = date

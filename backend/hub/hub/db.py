@@ -1249,6 +1249,19 @@ class Store:
             *params,
         )
 
+    async def recent_health_meds(self, limit=8):
+        """Distinct meds ever logged, newest first: one row per title (ignoring case and edge
+        spaces), carrying that title as last written and when it was last logged. Meds logged by
+        chat, button or sync all count; deleted (undone) entries do not."""
+        return await self.pool.fetch(
+            "SELECT title, logged_at FROM ("
+            " SELECT DISTINCT ON (lower(btrim(title))) title, logged_at, id FROM health_log"
+            " WHERE kind = 'med' AND deleted_at IS NULL AND btrim(title) <> ''"
+            " ORDER BY lower(btrim(title)), logged_at DESC, id DESC"
+            ") t ORDER BY logged_at DESC, id DESC LIMIT $1",
+            limit,
+        )
+
     async def latest_health_log(self, kinds, *, on_date=None, before=None):
         clauses = ["deleted_at IS NULL", "kind = ANY($1::text[])"]
         params = [list(kinds)]
