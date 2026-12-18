@@ -44,6 +44,14 @@ data class HubScheduleItem(
     val time: String?,
 )
 
+/** A tool mutation reported on [HubIn.ChatReply] so the app can show it with Undo. */
+data class HubToolChange(
+    val id: String,
+    val kind: String,
+    val summary: String,
+    val undone: Boolean = false,
+)
+
 sealed interface HubIn {
     data class Ready(val flint: String, val auth: AuthInfo) : HubIn
     data class AuthOk(val method: String, val resumed: Boolean, val resumeToken: String) : HubIn
@@ -76,7 +84,9 @@ sealed interface HubIn {
         val author: String,
         val text: String,
         val dates: List<String> = emptyList(),
+        val changes: List<HubToolChange> = emptyList(),
     ) : HubIn
+    data class ToolUndone(val id: String, val kind: String? = null, val summary: String? = null) : HubIn
     data class ChatError(val text: String, val clientId: String?, val messageId: String?) : HubIn
     /** One stored message from a [ChatHistory] page. [author] is the hub's: riley, flint, phone-fast... */
     data class HistoryItem(val id: String, val chatId: String, val author: String, val text: String)
@@ -159,7 +169,9 @@ sealed interface HubIn {
                     author = o.optString("author"),
                     text = o.optString("text"),
                     dates = o.optJSONArray("dates").strings(),
+                    changes = o.optJSONArray("changes").objects().mapNotNull(::toolChange),
                 )
+                "tool.undone" -> ToolUndone(o.optString("id"), o.str("kind"), o.str("summary"))
                 "chat.history" -> ChatHistory(
                     messages = o.optJSONArray("messages").objects().map {
                         HistoryItem(it.optString("id"), it.optString("chat_id"), it.optString("author"), it.optString("text"))
@@ -214,6 +226,18 @@ sealed interface HubIn {
                 detail = o.str("detail"),
                 date = o.optString("date"),
                 time = o.str("time"),
+            )
+        }
+
+        private fun toolChange(o: JSONObject?): HubToolChange? {
+            if (o == null) return null
+            val id = o.str("id") ?: return null
+            val summary = o.str("summary") ?: return null
+            return HubToolChange(
+                id = id,
+                kind = o.optString("kind"),
+                summary = summary,
+                undone = o.optBoolean("undone"),
             )
         }
 
@@ -364,6 +388,10 @@ sealed interface HubOut {
         }
     }
     data object VoiceHush : HubOut { override val type = "voice.hush" }
+    data class ToolUndo(val id: String) : HubOut {
+        override val type = "tool.undo"
+        override fun fields(o: JSONObject) { o.put("id", id) }
+    }
 
     fun encode(): String = JSONObject().put("type", type).also(::fields).toString()
 }

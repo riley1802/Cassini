@@ -239,6 +239,7 @@ private fun ChatTab(vm: ChatViewModel, channelName: String?, onAdd: () -> Unit) 
         onMode = vm::setMode,
         loadingOlder = loadingOlder,
         onLoadOlder = vm::loadOlder,
+        onUndoChange = vm::undoChange,
     )
 }
 

@@ -21,6 +21,10 @@ interface ChatRepository {
     val loadingOlder: StateFlow<Boolean> get() = NeverLoading
     /** Fetches the page of messages before the oldest one shown, if there are any. */
     fun loadOlder() {}
+    /** Undoes a tool change listed under one of Cassini's replies. */
+    fun undoChange(changeId: String) {}
+    /** Errors from chat actions (e.g. a failed Undo) to show briefly above the input box. */
+    val errors: Flow<String> get() = emptyFlow()
 }
 
 private val NeverLoading: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)

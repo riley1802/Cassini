@@ -181,11 +181,58 @@ MIGRATIONS = [
         ) STORED;
     CREATE INDEX schedule_items_search ON schedule_items USING GIN (search);
     """,
+    # 6: tool changes log for Undo and morning summaries (job 2 step 3).
+    """
+    CREATE TABLE tool_changes (
+        id         uuid PRIMARY KEY,
+        message_id uuid REFERENCES messages (id) ON DELETE SET NULL,
+        actor      text NOT NULL REFERENCES agents (id),
+        tool       text NOT NULL,
+        kind       text NOT NULL,
+        target_id  text,
+        summary    text NOT NULL,
+        before     jsonb,
+        after      jsonb,
+        undone_at  timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX tool_changes_msg ON tool_changes (message_id, created_at);
+    CREATE INDEX tool_changes_pending ON tool_changes (created_at) WHERE undone_at IS NULL;
+    """,
+    # 7: saved memories table with keyword search (job 2 step 5).
+    """
+    CREATE TABLE memories (
+        id         uuid PRIMARY KEY,
+        channel_id text NOT NULL REFERENCES channels (id),
+        message_id uuid REFERENCES messages (id) ON DELETE SET NULL,
+        text       text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        deleted_at timestamptz,
+        search     tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
+    );
+    CREATE INDEX memories_search ON memories USING GIN (search);
+    CREATE INDEX memories_live ON memories (created_at DESC) WHERE deleted_at IS NULL;
+    """,
+    # 8: problems file table for the self-fix loop (job 2 step 6).
+    """
+    CREATE TABLE problems (
+        id         uuid PRIMARY KEY,
+        message_id uuid REFERENCES messages (id) ON DELETE SET NULL,
+        complaint  text NOT NULL,
+        status     text NOT NULL DEFAULT 'waiting'
+                   CHECK (status IN ('waiting', 'approved', 'fixing', 'fixed', 'dismissed')),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        deleted_at timestamptz
+    );
+    CREATE INDEX problems_live ON problems (created_at DESC) WHERE deleted_at IS NULL;
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
 SCHEDULE_KINDS = ("session", "due", "reminder")
-SEARCH_KINDS = ("messages", "tasks", "schedule")
+SEARCH_KINDS = ("messages", "tasks", "schedule", "memories")
+PROBLEM_STATUSES = ("waiting", "approved", "fixing", "fixed", "dismissed")
 
 
 async def connect(dsn):
@@ -383,6 +430,69 @@ class Store:
                 )
         return row
 
+    async def update_task(self, task_id, *, title=None, note=None, clear_note=False,
+                          status=None, actor="flint"):
+        """Updates a live task's title, note, or status, recording task_events."""
+        if status is not None and status not in TASK_STATUSES:
+            raise ValueError(f"unknown status {status!r}")
+        tid = _uuid(task_id)
+        async with self.pool.acquire() as con, con.transaction():
+            old = await con.fetchrow(
+                f"SELECT {self._TASK_COLS} FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+                tid,
+            )
+            if old is None:
+                return None
+            new_title = title if title is not None else old["title"]
+            new_note = None if clear_note else (note if note is not None else old["note"])
+            new_status = status if status is not None else old["status"]
+            row = await con.fetchrow(
+                "UPDATE tasks SET title = $2, note = $3, status = $4, updated_at = now(),"
+                " done_at = CASE WHEN $4 = 'done' THEN coalesce(done_at, now()) END"
+                f" WHERE id = $1 RETURNING {self._TASK_COLS}",
+                tid, new_title, new_note, new_status,
+            )
+            if old["status"] != new_status:
+                await con.execute(
+                    "INSERT INTO task_events (task_id, actor, kind, detail)"
+                    " VALUES ($1, $2, 'status', $3)",
+                    tid, actor, {"from": old["status"], "to": new_status},
+                )
+            if new_note != old["note"] or new_title != old["title"]:
+                await con.execute(
+                    "INSERT INTO task_events (task_id, actor, kind, detail)"
+                    " VALUES ($1, $2, 'note', $3)",
+                    tid, actor, {"title": new_title, "note": new_note},
+                )
+        return row
+
+    async def restore_task(self, task_id, before, actor="riley"):
+        """Restores a task's title, note, status, and done_at from a saved `before` snapshot."""
+        tid = _uuid(task_id)
+        status = before["status"]
+        if status not in TASK_STATUSES:
+            raise ValueError(f"unknown status {status!r}")
+        done_at = datetime.fromisoformat(before["done_at"]) if before.get("done_at") else None
+        async with self.pool.acquire() as con, con.transaction():
+            old = await con.fetchrow(
+                f"SELECT {self._TASK_COLS} FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+                tid,
+            )
+            if old is None:
+                return None
+            row = await con.fetchrow(
+                "UPDATE tasks SET title = $2, note = $3, status = $4, done_at = $5,"
+                f" updated_at = now() WHERE id = $1 RETURNING {self._TASK_COLS}",
+                tid, before["title"], before.get("note"), status, done_at,
+            )
+            if old["status"] != status:
+                await con.execute(
+                    "INSERT INTO task_events (task_id, actor, kind, detail)"
+                    " VALUES ($1, $2, 'status', $3)",
+                    tid, actor, {"from": old["status"], "to": status},
+                )
+        return row
+
     async def status_before_done(self, task_id):
         """What a done task was before it was ticked, to put it back on
         un-tick: the last status change into done says. 'todo' if none."""
@@ -420,6 +530,35 @@ class Store:
             " WHERE on_date BETWEEN $1 AND $2 ORDER BY on_date, at_time NULLS FIRST, id",
             start, end,
         )
+
+    async def get_schedule_item(self, item_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._ITEM_COLS} FROM schedule_items WHERE id = $1", _uuid(item_id)
+        )
+
+    async def update_schedule_item(self, item_id, *, kind=None, title=None, detail=None,
+                                   clear_detail=False, on_date=None, at_time=None,
+                                   clear_time=False):
+        if kind is not None and kind not in SCHEDULE_KINDS:
+            raise ValueError(f"unknown kind {kind!r}")
+        iid = _uuid(item_id)
+        async with self.pool.acquire() as con, con.transaction():
+            old = await con.fetchrow(
+                f"SELECT {self._ITEM_COLS} FROM schedule_items WHERE id = $1 FOR UPDATE",
+                iid,
+            )
+            if old is None:
+                return None
+            new_kind = kind if kind is not None else old["kind"]
+            new_title = title if title is not None else old["title"]
+            new_detail = None if clear_detail else (detail if detail is not None else old["detail"])
+            new_date = on_date if on_date is not None else old["on_date"]
+            new_time = None if clear_time else (at_time if at_time is not None else old["at_time"])
+            return await con.fetchrow(
+                "UPDATE schedule_items SET kind = $2, title = $3, detail = $4,"
+                f" on_date = $5, at_time = $6 WHERE id = $1 RETURNING {self._ITEM_COLS}",
+                iid, new_kind, new_title, new_detail, new_date, new_time,
+            )
 
     async def find_client_item(self, client_id):
         return await self.pool.fetchrow(
@@ -476,7 +615,7 @@ class Store:
                 ))
         if "tasks" in kinds:
             rows = await self.pool.fetch(
-                "SELECT title, note, status, updated_at FROM tasks"
+                "SELECT id, title, note, status, updated_at FROM tasks"
                 " WHERE channel_id = $1 AND deleted_at IS NULL"
                 " AND search @@ websearch_to_tsquery('english', $2)"
                 " ORDER BY updated_at DESC, id DESC LIMIT $3",
@@ -489,6 +628,7 @@ class Store:
                     local_dt,
                     {
                         "kind": "tasks",
+                        "id": str(r["id"]),
                         "date": local_dt.date().isoformat(),
                         "status": r["status"],
                         "text": text,
@@ -496,7 +636,7 @@ class Store:
                 ))
         if "schedule" in kinds:
             rows = await self.pool.fetch(
-                "SELECT title, detail, on_date, at_time FROM schedule_items"
+                "SELECT id, title, detail, on_date, at_time FROM schedule_items"
                 " WHERE channel_id = $1"
                 " AND search @@ websearch_to_tsquery('english', $2)"
                 " ORDER BY on_date DESC, at_time DESC NULLS LAST, id DESC LIMIT $3",
@@ -513,12 +653,151 @@ class Store:
                     sort_dt,
                     {
                         "kind": "schedule",
+                        "id": str(r["id"]),
                         "date": r["on_date"].isoformat(),
                         "text": text,
                     },
                 ))
+        if "memories" in kinds:
+            rows = await self.pool.fetch(
+                "SELECT id, text, created_at FROM memories"
+                " WHERE channel_id = $1 AND deleted_at IS NULL"
+                " AND search @@ websearch_to_tsquery('english', $2)"
+                " ORDER BY created_at DESC, id DESC LIMIT $3",
+                channel, query, cap,
+            )
+            for r in rows:
+                local_dt = r["created_at"].astimezone()
+                hits.append((
+                    local_dt,
+                    {
+                        "kind": "memories",
+                        "id": str(r["id"]),
+                        "date": local_dt.date().isoformat(),
+                        "text": r["text"],
+                    },
+                ))
         hits.sort(key=lambda item: item[0], reverse=True)
         return [hit for _, hit in hits[:cap]]
+
+    # ------------------------------------------------------------ memories
+
+    _MEMORY_COLS = "id, channel_id, message_id, text, created_at, deleted_at"
+
+    async def add_memory(self, text, *, message_id=None, channel="everything"):
+        mid = _uuid(message_id) if message_id is not None else None
+        return await self.pool.fetchrow(
+            "INSERT INTO memories (id, channel_id, message_id, text)"
+            f" VALUES ($1, $2, $3, $4) RETURNING {self._MEMORY_COLS}",
+            uuid.uuid4(), channel, mid, text,
+        )
+
+    async def delete_memory(self, memory_id):
+        return await self.pool.fetchrow(
+            f"UPDATE memories SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL"
+            f" RETURNING {self._MEMORY_COLS}",
+            _uuid(memory_id),
+        )
+
+    async def list_memories(self, limit=50, channel="everything"):
+        return await self.pool.fetch(
+            f"SELECT {self._MEMORY_COLS} FROM memories"
+            " WHERE channel_id = $1 AND deleted_at IS NULL"
+            " ORDER BY created_at DESC, id DESC LIMIT $2",
+            channel, limit,
+        )
+
+    # ------------------------------------------------------------ problems
+
+    _PROBLEM_COLS = "id, message_id, complaint, status, created_at, updated_at, deleted_at"
+
+    async def add_problem(self, complaint, *, message_id=None, status="waiting"):
+        if status not in PROBLEM_STATUSES:
+            raise ValueError(f"unknown problem status {status!r}")
+        mid = _uuid(message_id) if message_id is not None else None
+        return await self.pool.fetchrow(
+            "INSERT INTO problems (id, message_id, complaint, status)"
+            f" VALUES ($1, $2, $3, $4) RETURNING {self._PROBLEM_COLS}",
+            uuid.uuid4(), mid, complaint, status,
+        )
+
+    async def delete_problem(self, problem_id):
+        return await self.pool.fetchrow(
+            f"UPDATE problems SET deleted_at = now(), updated_at = now()"
+            f" WHERE id = $1 AND deleted_at IS NULL RETURNING {self._PROBLEM_COLS}",
+            _uuid(problem_id),
+        )
+
+    async def list_problems(self, status=None, limit=50):
+        if status is not None:
+            if status not in PROBLEM_STATUSES:
+                raise ValueError(f"unknown problem status {status!r}")
+            return await self.pool.fetch(
+                f"SELECT {self._PROBLEM_COLS} FROM problems"
+                " WHERE deleted_at IS NULL AND status = $1"
+                " ORDER BY created_at DESC, id DESC LIMIT $2",
+                status, limit,
+            )
+        return await self.pool.fetch(
+            f"SELECT {self._PROBLEM_COLS} FROM problems"
+            " WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1",
+            limit,
+        )
+
+    # ------------------------------------------------------------ tool changes
+
+    _CHANGE_COLS = "id, message_id, actor, tool, kind, target_id, summary, before, after, undone_at, created_at"
+
+    async def record_tool_change(self, tool, kind, summary, *, target_id=None,
+                                 before=None, after=None, message_id=None, actor="flint"):
+        cid = uuid.uuid4()
+        mid = _uuid(message_id) if message_id is not None else None
+        return await self.pool.fetchrow(
+            "INSERT INTO tool_changes (id, message_id, actor, tool, kind, target_id, summary, before, after)"
+            f" VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING {self._CHANGE_COLS}",
+            cid, mid, actor, tool, kind, target_id, summary, before, after,
+        )
+
+    async def get_tool_change(self, change_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._CHANGE_COLS} FROM tool_changes WHERE id = $1", _uuid(change_id)
+        )
+
+    async def list_tool_changes(self, message_id=None, limit=50):
+        if message_id is not None:
+            return await self.pool.fetch(
+                f"SELECT {self._CHANGE_COLS} FROM tool_changes WHERE message_id = $1"
+                " ORDER BY created_at, id LIMIT $2",
+                _uuid(message_id), limit,
+            )
+        return await self.pool.fetch(
+            f"SELECT {self._CHANGE_COLS} FROM tool_changes ORDER BY created_at DESC, id DESC LIMIT $1",
+            limit,
+        )
+
+    async def mark_tool_change_undone(self, change_id):
+        return await self.pool.fetchrow(
+            f"UPDATE tool_changes SET undone_at = now() WHERE id = $1 AND undone_at IS NULL"
+            f" RETURNING {self._CHANGE_COLS}",
+            _uuid(change_id),
+        )
+
+
+def _iso(t):
+    return t.isoformat() if t is not None else None
+
+
+def task_json(r):
+    return {"id": str(r["id"]), "title": r["title"], "note": r["note"], "status": r["status"],
+            "owner": r["owner"], "by": r["created_by"], "created_at": _iso(r["created_at"]),
+            "updated_at": _iso(r["updated_at"]), "done_at": _iso(r["done_at"])}
+
+
+def item_json(r):
+    return {"id": str(r["id"]), "kind": r["kind"], "title": r["title"], "detail": r["detail"],
+            "date": r["on_date"].isoformat(),
+            "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
+            "by": r["created_by"]}
 
 
 def _uuid(value):

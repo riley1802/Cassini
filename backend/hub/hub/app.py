@@ -19,13 +19,14 @@ import json
 import os
 import time
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from . import db
+from . import tools
 from .auth import Auth, Challenge, Fail
 from .flint import CHAT, Flint, FlintError
 from .schedule import Timers, parse_config
@@ -39,29 +40,6 @@ MAX_SCHEDULE_DAYS = 62
 HISTORY_PAGE = 30  # messages per chat.history page unless the app asks for another size
 HISTORY_MAX = 100
 CONTEXT_MESSAGES = 40  # recent messages sent to Minty per reply
-SEARCH_HISTORY_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "search_history",
-        "description": (
-            "Search older chat messages, tasks, and schedule items by keyword. "
-            "Use this when Riley asks about past conversations, tasks, or scheduled items "
-            "not shown in the recent messages."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Keywords to search for."},
-                "kind": {
-                    "type": "string",
-                    "enum": ["messages", "tasks", "schedule"],
-                    "description": "Optional filter: only search messages, tasks, or schedule.",
-                },
-            },
-            "required": ["query"],
-        },
-    },
-}
 
 
 class Settings:
@@ -98,6 +76,11 @@ class Settings:
         # voice.error, and a down voice service does not drop the text reply.
         self.stt_url = env.get("JARVIS_STT_URL", "http://127.0.0.1:8089")
         self.tts_url = env.get("JARVIS_TTS_URL", "http://127.0.0.1:8092")
+        # Local web search (SearXNG) and page reader (Crawl4AI) on loopback.
+        self.searxng_url = env.get("JARVIS_SEARXNG_URL", "http://127.0.0.1:8888").rstrip("/")
+        self.crawl4ai_url = env.get("JARVIS_CRAWL4AI_URL", "http://127.0.0.1:11235").rstrip("/")
+        crawl_key_file = env.get("JARVIS_CRAWL4AI_KEY_FILE")
+        self.crawl4ai_key = _read_token_file(crawl_key_file) if crawl_key_file else None
 
 
 class Conn:
@@ -122,6 +105,8 @@ class Hub:
         self.started = None
         self.timers = Timers(settings.schedule_timers, binary=settings.systemd_analyze)
         self.voice = Voice(self)
+        self.now = lambda: datetime.now(timezone.utc)
+        self._undo_lock = asyncio.Lock()
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
@@ -311,6 +296,8 @@ class Hub:
             await self.schedule_add(ws, msg)
         elif kind == "schedule.delete":
             await self.schedule_delete(msg)
+        elif kind == "tool.undo":
+            await self.tool_undo(msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
 
@@ -450,6 +437,19 @@ class Hub:
             raise BadRequest("That item is gone.")
         await self.broadcast({"type": "schedule.deleted", "id": str(item_id)})
 
+    async def tool_undo(self, msg):
+        change_id = msg.get("id")
+        try:
+            uuid.UUID(str(change_id))
+        except ValueError:
+            raise BadRequest("id is not a change id") from None
+        async with self._undo_lock:
+            try:
+                undone = await tools.undo(change_id, self, self.store, actor="riley")
+            except tools.ToolError as e:
+                raise BadRequest(str(e)) from None
+        await self.broadcast({"type": "tool.undone", **undone})
+
     async def chat_send(self, ws, msg, from_voice=False):
         text = msg.get("text")
         client_id = msg.get("client_id")
@@ -525,26 +525,21 @@ class Hub:
                     event["model"] = model
             await self.broadcast(event)
 
-        used_dates = set()
+        ctx = tools.ToolContext(
+            hub=self,
+            store=self.store,
+            chat_id=chat_id,
+            message_id=mid,
+            emit=emit,
+        )
 
         async def run_tool(name, args):
-            if name != "search_history":
-                return json.dumps({"error": f"unknown tool {name!r}"})
-            query = args.get("query")
-            if not isinstance(query, str) or not query.strip():
-                return json.dumps({"error": "query must be a non-empty string"})
-            kind = args.get("kind")
-            if kind is not None and kind not in db.SEARCH_KINDS:
-                return json.dumps({"error": f"kind must be one of {', '.join(db.SEARCH_KINDS)}"})
-            await emit("searching")
-            hits = await self.store.search(query, kind=kind, exclude_message_id=mid)
-            used_dates.update(h["date"] for h in hits if h.get("date"))
-            return json.dumps(hits)
+            return await tools.run(name, args, ctx)
 
         try:
             answer = await self.flint.ask(
                 messages, emit, priority=CHAT, model=model,
-                tools=[SEARCH_HISTORY_TOOL], run_tool=run_tool,
+                tools=tools.schemas(), run_tool=run_tool,
             )
         except FlintError as e:
             if speech:
@@ -552,6 +547,11 @@ class Hub:
             await self.broadcast({"type": "chat.error", "message_id": str(mid),
                                   "chat_id": str(chat_id), "text": str(e)})
             return
+        for prompt in ctx.prompts:
+            if prompt.lower() not in answer.lower():
+                extra = f"\n\n{prompt}"
+                await emit("delta", text=extra)
+                answer = f"{answer}{extra}"
         rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid, message_id=reply_id)
         if speech:
             speech.close()
@@ -559,8 +559,10 @@ class Hub:
                  "message_id": str(rid), "author": "flint", "text": answer}
         if model:
             reply["model"] = model
-        if used_dates:
-            reply["dates"] = sorted(used_dates)
+        if ctx.used_dates:
+            reply["dates"] = sorted(ctx.used_dates)
+        if ctx.changes:
+            reply["changes"] = ctx.changes
         await self.broadcast(reply)
 
     async def phone_reply(self, msg):
@@ -590,6 +592,14 @@ class Hub:
 
 class BadRequest(Exception):
     pass
+
+
+def _read_token_file(path):
+    text = Path(path).read_text().strip()
+    for line in text.splitlines():
+        if line.startswith("CRAWL4AI_API_TOKEN="):
+            return line.split("=", 1)[1].strip()
+    return text
 
 
 def parse_mode_models(value):
@@ -647,21 +657,8 @@ def _text(msg, field, limit, required=True):
     return value or None
 
 
-def _iso(t):
-    return t.isoformat() if t is not None else None
-
-
-def task_json(r):
-    return {"id": str(r["id"]), "title": r["title"], "note": r["note"], "status": r["status"],
-            "owner": r["owner"], "by": r["created_by"], "created_at": _iso(r["created_at"]),
-            "updated_at": _iso(r["updated_at"]), "done_at": _iso(r["done_at"])}
-
-
-def item_json(r):
-    return {"id": str(r["id"]), "kind": r["kind"], "title": r["title"], "detail": r["detail"],
-            "date": r["on_date"].isoformat(),
-            "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
-            "by": r["created_by"]}
+task_json = db.task_json
+item_json = db.item_json
 
 
 def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False):
