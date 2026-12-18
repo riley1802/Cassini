@@ -1,5 +1,7 @@
 """Tests for Cassini files, prompts, opinions, editing, seeding, and forgetting (job 3)."""
 
+import pytest
+
 from hub import db, prompts
 from test_hub import recv, send, signed_in, until
 
@@ -60,3 +62,33 @@ async def test_cassini_files_keep_full_version_history(dsn):
         assert old["text"] == "Likes coffee."
     finally:
         await pool.close()
+
+
+async def test_core_opinions_capped_at_75_and_rest_searchable(dsn):
+    pool = await db.connect(dsn)
+    store = db.Store(pool)
+    try:
+        entries = [(True, f"Core opinion {i} about systems") for i in range(75)]
+        await store.set_cassini_file("opinions.md", prompts.format_opinions(entries), who="cassini", why="seed 75")
+
+        # 76th core opinion is refused.
+        too_many = entries + [(True, "76th core opinion about espresso")]
+        with pytest.raises(ValueError, match="75"):
+            await store.set_cassini_file("opinions.md", prompts.format_opinions(too_many), who="cassini", why="over")
+
+        # Adding a 76th non-core opinion succeeds and is searchable via kind='opinions'.
+        with_non_core = entries + [(False, "Espresso tastes better pulled at 9 bars.")]
+        await store.set_cassini_file("opinions.md", prompts.format_opinions(with_non_core), who="cassini", why="non-core")
+        hits = await store.search("espresso", kind="opinions")
+        assert len(hits) == 1
+        assert hits[0]["kind"] == "opinions"
+        assert hits[0]["core"] is False
+        assert "9 bars" in hits[0]["text"]
+
+        # Demoting one core opinion frees a slot for a new core opinion.
+        demoted = [(False, entries[0][1])] + entries[1:] + [(True, "New 75th core opinion on rust.")]
+        await store.set_cassini_file("opinions.md", prompts.format_opinions(demoted), who="cassini", why="swap")
+        assert len(prompts.core_opinions_block(await store.get_cassini_file("opinions.md")).splitlines()) == 75
+    finally:
+        await pool.close()
+

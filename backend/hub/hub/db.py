@@ -11,6 +11,8 @@ import uuid
 
 import asyncpg
 
+from . import prompts
+
 # Agents: everything that can write a message has an id (plan item 2).
 AGENTS = [
     ("riley", "person", "Riley"),
@@ -245,11 +247,22 @@ MIGRATIONS = [
     );
     CREATE INDEX cassini_file_versions_name ON cassini_file_versions (name, created_at DESC, id DESC);
     """,
+    # 10: searchable opinions table synced from opinions.md (job 3 step 4).
+    """
+    CREATE TABLE opinions (
+        id         bigserial PRIMARY KEY,
+        text       text NOT NULL,
+        is_core    boolean NOT NULL DEFAULT false,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        search     tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
+    );
+    CREATE INDEX opinions_search ON opinions USING GIN (search);
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
 SCHEDULE_KINDS = ("session", "due", "reminder")
-SEARCH_KINDS = ("messages", "tasks", "schedule", "memories")
+SEARCH_KINDS = ("messages", "tasks", "schedule", "memories", "opinions")
 PROBLEM_STATUSES = ("waiting", "approved", "fixing", "fixed", "dismissed")
 FILE_EDITORS = ("riley", "cassini", "dreaming")
 
@@ -696,6 +709,24 @@ class Store:
                         "text": r["text"],
                     },
                 ))
+        if "opinions" in kinds:
+            rows = await self.pool.fetch(
+                "SELECT text, is_core, updated_at FROM opinions"
+                " WHERE search @@ websearch_to_tsquery('english', $1)"
+                " ORDER BY is_core ASC, updated_at DESC, id DESC LIMIT $2",
+                query, cap,
+            )
+            for r in rows:
+                local_dt = r["updated_at"].astimezone()
+                hits.append((
+                    local_dt,
+                    {
+                        "kind": "opinions",
+                        "date": local_dt.date().isoformat(),
+                        "core": r["is_core"],
+                        "text": r["text"],
+                    },
+                ))
         hits.sort(key=lambda item: item[0], reverse=True)
         return [hit for _, hit in hits[:cap]]
 
@@ -773,6 +804,14 @@ class Store:
     async def set_cassini_file(self, name, text, *, who, why=""):
         if who not in FILE_EDITORS:
             raise ValueError(f"unknown file editor {who!r}")
+        opinions_entries = None
+        if name == "opinions.md":
+            opinions_entries = prompts.parse_opinions(text)
+            core_count = sum(1 for is_core, _ in opinions_entries if is_core)
+            if core_count > prompts.MAX_CORE_OPINIONS:
+                raise ValueError(
+                    f"Core opinions are capped at {prompts.MAX_CORE_OPINIONS}; demote one before adding another."
+                )
         async with self.pool.acquire() as con, con.transaction():
             file_row = await con.fetchrow(
                 "INSERT INTO cassini_files (name, text) VALUES ($1, $2)"
@@ -785,6 +824,13 @@ class Store:
                 " VALUES ($1, $2, $3, $4) RETURNING id, name, text, created_at, who, why",
                 name, text, who, why or "",
             )
+            if opinions_entries is not None:
+                await con.execute("DELETE FROM opinions")
+                if opinions_entries:
+                    await con.executemany(
+                        "INSERT INTO opinions (text, is_core) VALUES ($1, $2)",
+                        [(line, is_core) for is_core, line in opinions_entries],
+                    )
         return file_row, ver_row
 
     async def cassini_file_versions(self, name, limit=50):
