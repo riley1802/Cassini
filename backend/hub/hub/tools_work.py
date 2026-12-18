@@ -3,7 +3,7 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import db
+from . import db, health_plan
 from .tools import Tool, ToolError
 
 MAX_TITLE = 500
@@ -187,6 +187,8 @@ async def _add_schedule_item(ctx, args):
         after=item,
     )
     await _broadcast(ctx, {"type": "schedule.changed", "item": item})
+    if kind != "health" and ctx.hub is not None:
+        await health_plan.trigger_day_replan(ctx.hub, on_date)
     return {"ok": True, "change_id": str(change["id"]), "item": item}
 
 
@@ -245,6 +247,10 @@ async def _move_schedule_item(ctx, args):
         after=item,
     )
     await _broadcast(ctx, {"type": "schedule.changed", "item": item})
+    if ctx.hub is not None and item["kind"] != "health":
+        local_today = ctx.hub.now().astimezone(db.HEALTH_TZ).date()
+        if old["on_date"] == local_today or row["on_date"] == local_today:
+            await health_plan.trigger_day_replan(ctx.hub, local_today)
     return {"ok": True, "change_id": str(change["id"]), "item": item}
 
 

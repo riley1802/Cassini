@@ -27,38 +27,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.riley.jarvis.ui.components.JarvisIconButton
-import dev.riley.jarvis.ui.components.ButtonStyle
 import dev.riley.jarvis.ui.components.pressable
 import dev.riley.jarvis.ui.icons.JarvisIcons
 import dev.riley.jarvis.ui.theme.JarvisMotion
 import dev.riley.jarvis.ui.theme.JarvisShapes
 import dev.riley.jarvis.ui.theme.JarvisTheme
+import dev.riley.jarvis.ui.theme.icons.HealthIcons
 
 enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
     Chat("Chat", JarvisIcons.Chat, JarvisIcons.ChatFilled),
     Tasks("Tasks", JarvisIcons.Tasks, JarvisIcons.TasksFilled),
     Make("Make", JarvisIcons.Make, JarvisIcons.MakeFilled),
     Schedule("Schedule", JarvisIcons.Clock, JarvisIcons.ClockFilled),
+    Health("Health", HealthIcons.HeartPulse, HealthIcons.HeartPulseFilled),
 }
 
+private val PILL_TABS = listOf(Tab.Chat, Tab.Tasks, Tab.Make, Tab.Schedule)
+
 /**
- * The floating pill tab bar. The lighter "selected" capsule is one shared shape that springs
- * between tabs (measured at about 0.27 s in the reference), rather than each tab fading its own.
+ * The floating pill tab bar with a separate Health button in the right slot.
  */
 @Composable
 fun BottomBar(
     selected: Tab,
     onSelect: (Tab) -> Unit,
-    onOpenSessions: () -> Unit,
     tasksBadge: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val c = JarvisTheme.colors
+    val pillSelected = selected in PILL_TABS
     Row(
         modifier
             .fillMaxWidth()
@@ -76,18 +78,21 @@ fun BottomBar(
                 .padding(5.dp)
                 .testTag("bottomBar"),
         ) {
-            val itemWidth = maxWidth / Tab.entries.size
-            val indicatorX by animateDpAsState(itemWidth * selected.ordinal, JarvisMotion.settle(), label = "tabIndicator")
-            Box(
-                Modifier
-                    .offset(x = indicatorX)
-                    .width(itemWidth)
-                    .fillMaxHeight()
-                    .clip(JarvisShapes.barIndicator)
-                    .background(metal(c.surfacePressed, c.surfaceRaised)),
-            )
+            val itemWidth = maxWidth / PILL_TABS.size
+            val pillIndex = PILL_TABS.indexOf(selected).coerceAtLeast(0)
+            val indicatorX by animateDpAsState(itemWidth * pillIndex, JarvisMotion.settle(), label = "tabIndicator")
+            if (pillSelected) {
+                Box(
+                    Modifier
+                        .offset(x = indicatorX)
+                        .width(itemWidth)
+                        .fillMaxHeight()
+                        .clip(JarvisShapes.barIndicator)
+                        .background(metal(c.surfacePressed, c.surfaceRaised)),
+                )
+            }
             Row(Modifier.fillMaxWidth()) {
-                Tab.entries.forEach { tab ->
+                PILL_TABS.forEach { tab ->
                     TabItem(
                         tab = tab,
                         selected = tab == selected,
@@ -98,14 +103,36 @@ fun BottomBar(
                 }
             }
         }
-        JarvisIconButton(
-            icon = JarvisIcons.Laptop,
-            contentDescription = "Sessions",
-            onClick = onOpenSessions,
-            style = ButtonStyle.Outlined,
-            size = 62.dp,
-            iconSize = 24.dp,
-            modifier = Modifier.testTag("sessionsButton"),
+        HealthTabButton(
+            selected = selected == Tab.Health,
+            onClick = { onSelect(Tab.Health) },
+        )
+    }
+}
+
+@Composable
+private fun HealthTabButton(selected: Boolean, onClick: () -> Unit) {
+    val c = JarvisTheme.colors
+    Box(
+        Modifier
+            .width(56.dp)
+            .height(62.dp)
+            .clip(JarvisShapes.bar)
+            .background(if (selected) metal(c.surfacePressed, c.surfaceRaised) else metal(c.steelTop, c.steelBottom))
+            .border(1.dp, if (selected) c.accent.copy(alpha = 0.7f) else c.outline, JarvisShapes.bar)
+            .semantics {
+                this.selected = selected
+                this.contentDescription = Tab.Health.label
+            }
+            .pressable(onClick = onClick, role = Role.Tab)
+            .testTag("tabHealth"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (selected) Tab.Health.selectedIcon else Tab.Health.icon,
+            contentDescription = null,
+            tint = if (selected) c.textPrimary else c.textSecondary,
+            modifier = Modifier.size(22.dp),
         )
     }
 }

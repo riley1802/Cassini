@@ -63,6 +63,8 @@ data class JarvisColors(
     val accentEdge: Color,
     /** The accent these colours were built from, for the few places that paint its gradient. */
     val accentSpec: JarvisAccent,
+    /** Teal-green colour for Health items on Schedule and Health timeline (never orange/amber). */
+    val health: Color = Color(0xFF5FA896),
 )
 
 /**
@@ -163,6 +165,7 @@ fun chromeColors(accent: JarvisAccent) = JarvisColors(
     chromeBottom = Color(0xFFA1A1AA),
     onChrome = Color(0xFF09090B),
     accentEdge = accent.edge,
+    health = Color(0xFF5FA896),
 )
 
 val DarkJarvisColors = chromeColors(CurrentAccent)

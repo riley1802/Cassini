@@ -22,15 +22,25 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
-/** Where the hub's chat id for the Everything channel is kept between launches (it isn't secret). */
+/** Where each channel's hub chat id is kept between launches (it isn't secret). */
 interface ChatIdStore {
     fun load(): String?
     fun save(chatId: String)
+    fun load(channelId: Long): String? = if (channelId == Channel.EVERYTHING_ID) load() else null
+    fun save(channelId: Long, chatId: String) {
+        if (channelId == Channel.EVERYTHING_ID) save(chatId)
+    }
 }
 
 class PrefsChatIdStore(private val prefs: SharedPreferences) : ChatIdStore {
     override fun load(): String? = prefs.getString(KEY, null)
     override fun save(chatId: String) = prefs.edit().putString(KEY, chatId).apply()
+    override fun load(channelId: Long): String? =
+        if (channelId == Channel.EVERYTHING_ID) load() else prefs.getString("${KEY}_$channelId", null)
+    override fun save(channelId: Long, chatId: String) {
+        val k = if (channelId == Channel.EVERYTHING_ID) KEY else "${KEY}_$channelId"
+        prefs.edit().putString(k, chatId).apply()
+    }
     private companion object { const val KEY = "hub_chat_id" }
 }
 
@@ -68,19 +78,36 @@ class HubChatRepository(
     override val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 16)
     override val errors: Flow<String> = _errors.asSharedFlow()
-    /** Where the next page starts (the hub's cursor), and whether the hub has nothing older. */
-    private var historyCursor: String? = null
-    private var historyDone = false
-    private var historyAsked = 0
+    private data class HistoryState(
+        var cursor: String? = null,
+        var done: Boolean = false,
+        var asked: Int = 0,
+    )
+
+    private val historyByChannel = HashMap<Long, HistoryState>()
     /** Hub ids of every message already on screen, so a history page never shows one twice. */
     private val shownIds = HashSet<String>()
 
     private val lock = Any()
-    private var chatId: String? = chatIds.load()
-    private var channel = Channel.EVERYTHING_ID
+    private val chatIdByChannel = HashMap<Long, String>().apply {
+        chatIds.load(Channel.EVERYTHING_ID)?.let { put(Channel.EVERYTHING_ID, it) }
+        chatIds.load(Channel.HEALTH_ID)?.let { put(Channel.HEALTH_ID, it) }
+    }
+    private var activeChannel = Channel.EVERYTHING_ID
+    private var voiceChannelId = Channel.EVERYTHING_ID
 
     /** The hub chat the next voice turn should join, if one already exists. */
-    fun currentChatId(): String? = synchronized(lock) { chatId }
+    fun currentChatId(channelId: Long = Channel.EVERYTHING_ID): String? = synchronized(lock) { chatIdByChannel[channelId] }
+    fun currentVoiceChatId(): String? = synchronized(lock) { chatIdByChannel[voiceChannelId] }
+    fun currentVoiceChannelWire(): String? = synchronized(lock) {
+        if (voiceChannelId == Channel.HEALTH_ID) "health" else null
+    }
+    override fun setVoiceChannel(channelId: Long) {
+        synchronized(lock) {
+            voiceChannelId = channelId
+            activeChannel = channelId
+        }
+    }
     /** Riley's messages by client id, so an ack can tie the hub's message id to the bubble. */
     private val byClientId = HashMap<String, Long>()
     /** The channel each of Riley's hub message ids was sent from. */
@@ -95,12 +122,16 @@ class HubChatRepository(
 
     override fun setMode(mode: ChatMode) { _mode.value = mode }
 
-    override fun loadOlder() {
+    override fun loadOlder() = loadOlder(Channel.EVERYTHING_ID)
+
+    override fun loadOlder(channelId: Long) {
+        val wireChannel = if (channelId == Channel.HEALTH_ID) "health" else null
         val (request, asked) = synchronized(lock) {
-            if (_loadingOlder.value || historyDone) return
+            val h = historyByChannel.getOrPut(channelId) { HistoryState() }
+            if (_loadingOlder.value || h.done) return
             _loadingOlder.value = true
-            historyAsked += 1
-            HubOut.ChatHistory(historyCursor, HISTORY_PAGE) to historyAsked
+            h.asked += 1
+            HubOut.ChatHistory(h.cursor, HISTORY_PAGE, wireChannel) to h.asked
         }
         if (!requestHistory(request)) {
             synchronized(lock) { _loadingOlder.value = false }
@@ -109,7 +140,9 @@ class HubChatRepository(
         // A reply lost with a dropped socket must not leave the spinner up for good.
         scope.launch {
             delay(HISTORY_WAIT_MS)
-            synchronized(lock) { if (historyAsked == asked) _loadingOlder.value = false }
+            synchronized(lock) {
+                if (historyByChannel[channelId]?.asked == asked) _loadingOlder.value = false
+            }
         }
     }
 
@@ -118,7 +151,7 @@ class HubChatRepository(
         if (trimmed.isEmpty() && attachments.isEmpty()) return
         val clientId = UUID.randomUUID().toString()
         val out = synchronized(lock) {
-            channel = channelId
+            activeChannel = channelId
             val local = ids.incrementAndGet()
             byClientId[clientId] = local
             add(ChatMessage(local, channelId, Author.User, trimmed, spoken, attachments))
@@ -127,7 +160,8 @@ class HubChatRepository(
                 note(channelId, "Photos and files stay on the phone for now; only the text goes to the hub.")
             }
             if (trimmed.isEmpty()) return
-            HubOut.ChatSend(clientId, trimmed, chatId, _mode.value)
+            val wireChannel = if (channelId == Channel.HEALTH_ID) "health" else null
+            HubOut.ChatSend(clientId, trimmed, chatIdByChannel[channelId], _mode.value, wireChannel)
         }
         sendChat(out)
     }
@@ -161,11 +195,13 @@ class HubChatRepository(
     private fun onFrameLocked(frame: HubIn) {
         when (frame) {
             is HubIn.ChatHistory -> {
-                historyCursor = frame.next
-                historyDone = frame.next == null
+                val frameChannel = Channel.idForWire(frame.channel)
+                val h = historyByChannel.getOrPut(frameChannel) { HistoryState() }
+                h.cursor = frame.next
+                h.done = frame.next == null
                 val older = frame.messages.filter { shownIds.add(it.id) }.map {
                     val author = if (it.author == "riley") Author.User else Author.Jarvis
-                    ChatMessage(ids.incrementAndGet(), Channel.EVERYTHING_ID, author, it.text)
+                    ChatMessage(ids.incrementAndGet(), frameChannel, author, it.text)
                 }
                 if (older.isNotEmpty()) state.update { older + it }
                 _loadingOlder.value = false
@@ -179,12 +215,13 @@ class HubChatRepository(
             }
             is HubIn.ChatAck -> {
                 shownIds += frame.messageId
-                if (chatId != frame.chatId) {
-                    chatId = frame.chatId
-                    chatIds.save(frame.chatId)
+                val frameChannel = Channel.idForWire(frame.channel)
+                if (chatIdByChannel[frameChannel] != frame.chatId) {
+                    chatIdByChannel[frameChannel] = frame.chatId
+                    chatIds.save(frameChannel, frame.chatId)
                 }
                 val local = byClientId[frame.clientId] ?: return
-                val channel = state.value.firstOrNull { it.id == local }?.channelId ?: return
+                val channel = state.value.firstOrNull { it.id == local }?.channelId ?: frameChannel
                 channelOf[frame.messageId] = channel
                 if (frame.route == "phone" && !frame.duplicate) {
                     note(
@@ -195,15 +232,20 @@ class HubChatRepository(
                 }
             }
             is HubIn.ChatMessage -> {
-                // Sent from another device on the same hub chat.
-                if (frame.chatId != chatId) return
+                // Sent from another device on the same hub chat/channel.
+                val frameChannel = Channel.idForWire(frame.channel)
+                val knownChat = chatIdByChannel[frameChannel]
+                if (knownChat != null && frame.chatId != knownChat) return
+                if (knownChat == null && frame.chatId.isNotEmpty()) {
+                    chatIdByChannel[frameChannel] = frame.chatId
+                    chatIds.save(frameChannel, frame.chatId)
+                }
                 shownIds += frame.messageId
-                val channel = state.value.lastOrNull()?.channelId ?: Channel.EVERYTHING_ID
-                channelOf[frame.messageId] = channel
-                add(ChatMessage(ids.incrementAndGet(), channel, Author.User, frame.text))
+                channelOf[frame.messageId] = frameChannel
+                add(ChatMessage(ids.incrementAndGet(), frameChannel, Author.User, frame.text))
             }
             is HubIn.FlintStage -> {
-                val channel = channelOf[frame.messageId] ?: return
+                val channel = channelOf[frame.messageId] ?: Channel.idForWire(frame.channel)
                 val t = now()
                 if (frame.stage == "writing") {
                     upsertReply(frame.messageId, channel) { it.copy(steps = closeSteps(it.steps, t)) }
@@ -215,7 +257,7 @@ class HubChatRepository(
                 }
             }
             is HubIn.ChatDelta -> {
-                val channel = channelOf[frame.messageId] ?: return
+                val channel = channelOf[frame.messageId] ?: Channel.idForWire(frame.channel)
                 upsertReply(frame.messageId, channel) {
                     it.copy(
                         text = if (it.pending) frame.text else it.text + frame.text,
@@ -226,9 +268,10 @@ class HubChatRepository(
             }
             is HubIn.ChatReply -> {
                 val isNew = shownIds.add(frame.messageId)
-                if (chatId == null && frame.chatId.isNotEmpty()) {
-                    chatId = frame.chatId
-                    chatIds.save(frame.chatId)
+                val frameChannel = Channel.idForWire(frame.channel)
+                if (chatIdByChannel[frameChannel] == null && frame.chatId.isNotEmpty()) {
+                    chatIdByChannel[frameChannel] = frame.chatId
+                    chatIds.save(frameChannel, frame.chatId)
                 }
                 val replyTo = frame.replyTo
                 val targetChannel = if (replyTo != null) channelOf[replyTo] else null
@@ -247,7 +290,7 @@ class HubChatRepository(
                     add(
                         ChatMessage(
                             id = ids.incrementAndGet(),
-                            channelId = channel,
+                            channelId = targetChannel ?: frameChannel,
                             author = Author.Jarvis,
                             text = frame.text,
                             sourceDates = frame.dates,
@@ -261,7 +304,7 @@ class HubChatRepository(
                 if (frame.text.isBlank()) return
                 val local = ids.incrementAndGet()
                 byClientId[frame.clientId] = local
-                add(ChatMessage(local, channel, Author.User, frame.text, spoken = true))
+                add(ChatMessage(local, activeChannel, Author.User, frame.text, spoken = true))
             }
             is HubIn.ChatError -> {
                 val channel = frame.messageId?.let { channelOf[it] }

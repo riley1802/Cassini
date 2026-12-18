@@ -89,8 +89,8 @@ switches. An answer with no text is sent as `chat.error`.
 
 | type | fields | meaning |
 |---|---|---|
-| `chat.send` | `client_id` (the app's own id for this message, for resends), `text`, optional `chat_id` (omit for a new chat), optional `mode` | one of Riley's messages |
-| `chat.history` | optional `before`, optional `limit` (1 to 100, default 30), optional `id` | a page of older messages, answered with `chat.history`. `before` is a time with a zone ("2026-12-17T01:02:03Z": where the app's own list starts) or the `next` of an earlier page. Without it, the newest messages come back |
+| `chat.send` | `client_id` (the app's own id for this message, for resends), `text`, optional `chat_id` (omit for a new chat), optional `mode`, optional `channel` (`"everything"` default, or `"health"`) | one of Riley's messages |
+| `chat.history` | optional `before`, optional `limit` (1 to 100, default 30), optional `id`, optional `channel` (`"everything"` default, or `"health"`) | a page of older messages for that channel, answered with `chat.history`. `before` is a time with a zone ("2026-12-17T01:02:03Z": where the app's own list starts) or the `next` of an earlier page. Without it, the newest messages come back |
 | `chat.mode` | `chat_id`, `mode` | the per-chat switch |
 | `phone.reply` | `reply_to` (the hub's id of Riley's message), `model` (`fast`/`smart`), `text` | the phone model's answer |
 | `tasks.list` | | answered with `tasks` |
@@ -101,6 +101,9 @@ switches. An answer with no text is sent as `chat.error`.
 | `schedule.add` | `client_id`, `kind` (`session`/`due`/`reminder`), `title`, `date` (`YYYY-MM-DD`), optional `time` (`HH:MM`, 24-hour), optional `detail` | answered with `schedule.ack` |
 | `schedule.delete` | `id` | delete an added item; automatic runs can't be deleted |
 | `tool.undo` | `id` (change id from `chat.reply`'s `changes`) | undo a change Cassini made while answering; restores the `before` state from `tool_changes` and broadcasts `tool.undone` |
+| `health.sync` | `records`: list of `{kind` (`steps`/`sleep`/`heart_rate`), `external_id`, `title`, optional `detail`, `value`, `unit`, `date`, `time`, `logged_at}` | idempotently import Health Connect readings from the phone (`source: health_connect`) |
+| `health.get` | optional `date` (`YYYY-MM-DD`, default today) | request a day's Health plan, logged items, and check-ins; answered with `health.day` |
+| `health.log.add` | `client_id`, `kind` (`meal`/`snack`/`water`/`med`/`note`), `title`, optional `detail`, `value`, `unit`, `date`, `time` | log a quick health button entry from the app; answered with `health.log.ack` and broadcasts `health.day` |
 | `ping` | optional `t` | answered with `pong` and the same `t` (also before sign-in) |
 
 `mode` is `auto`, `fast`, `smart` or `flint`. A new chat starts on `auto`.
@@ -121,16 +124,16 @@ connection) is safe: the hub answers the same `chat.ack` with
 
 | type | fields | meaning |
 |---|---|---|
-| `chat.history` | `messages` (oldest first: `id`, `chat_id`, `author`, `text`, `at`), `next` (pass it as `before` for the page before; null when there is nothing older), `id` when the request had one | one page of the Everything channel's stored messages |
-| `chat.ack` | `client_id`, `chat_id`, `message_id`, `route` (`phone`/`flint`), `model` (`fast`/`smart` for the phone; for `flint`, the model on Minty, e.g. `qwen3.6-35b-a3b-ud-q3_k_m`, or null), `route_by` (`router`/`riley`) | stored, and where it goes. `route: phone` means: answer it on the phone with `model`, then send `phone.reply` |
+| `chat.history` | `channel` (`"everything"` / `"health"`), `messages` (oldest first: `id`, `chat_id`, `author`, `text`, `at`), `next` (pass it as `before` for the page before; null when there is nothing older), `id` when the request had one | one page of that channel's stored messages |
+| `chat.ack` | `client_id`, `chat_id`, `channel`, `message_id`, `route` (`phone`/`flint`), `model` (`fast`/`smart` for the phone; for `flint`, the model on Minty, e.g. `qwen3.6-35b-a3b-ud-q3_k_m`, or null), `route_by` (`router`/`riley`) | stored, and where it goes. `route: phone` means: answer it on the phone with `model`, then send `phone.reply` |
 | `chat.message` | as `chat.ack` plus `text` | another device sent a message |
-| `flint.stage` | `message_id`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |
-| `chat.delta` | `message_id`, `text` | the next piece of Flint's answer |
-| `chat.reply` | `chat_id`, `reply_to` (null for hub-initiated messages such as the morning dreaming summary), `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`/`dreaming`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any), optional `changes` (list of `{id, kind, summary, undone}` for tool mutations made while answering or dreaming) | a finished answer or hub-initiated summary, to every connected device |
+| `flint.stage` | `message_id`, `channel`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |
+| `chat.delta` | `message_id`, `channel`, `text` | the next piece of Flint's answer |
+| `chat.reply` | `chat_id`, `channel`, `reply_to` (null for hub-initiated messages such as the morning dreaming summary), `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`/`dreaming`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any), optional `changes` (list of `{id, kind, summary, undone}` for tool mutations made while answering or dreaming) | a finished answer or hub-initiated summary, to every connected device |
 | `tool.undone` | `id`, `kind`, `summary` | a change from `chat.reply`'s `changes` was undone, to every connected device |
 | `chat.mode` | `chat_id`, `mode` | a chat's switch changed |
 | `flint.state` | `state` | Flint's state changed |
-| `chat.error` | `text`, and `client_id` or `message_id`, `chat_id` | something went wrong; `text` is written to be shown to Riley as is |
+| `chat.error` | `text`, `channel`, and `client_id` or `message_id`, `chat_id` | something went wrong; `text` is written to be shown to Riley as is |
 | `tasks` | `items`: tasks | every task not deleted: all open ones, and those done in the last 14 days, newest change first |
 | `task.ack` | `client_id`, `task`, (`duplicate`) | the to-do is stored, to the device that added it |
 | `task.changed` | `task` | a task was added on another device, or its status changed, to every device |
@@ -139,6 +142,10 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `schedule.ack` | `client_id`, `item`, (`duplicate`) | stored, to the device that added it |
 | `schedule.changed` | `item` | added on another device |
 | `schedule.deleted` | `id` | to every device |
+| `health.synced` | `count`, `entries` | confirms `health.sync` records were stored or updated idempotently |
+| `health.day` | `date`, `plan` (planned items), `logs` (logged items), `checkins` | today's (or requested date's) health plan, logged items, and check-ins |
+| `health.log.ack` | `client_id`, `entry` | confirms `health.log.add` was stored (`source: button`) |
+| `health.checkin` | `id`, `kind` (`meal`/`water`), `title`, `body`, `date`, `sent_at` | a spaced health check-in alert when food or water hasn't been logged for the configured gap and no non-health Schedule item is active |
 | `error` | `for`, `client_id`, `id` (when the message had one), `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take; `text` can be shown as is |
 
 ## Flint's stages
@@ -225,9 +232,9 @@ that turn's Opus packets, in order. They are the raw packets (no Ogg),
 
 | type | fields | meaning |
 |---|---|---|
-| `voice.start` | `client_id`, optional `chat_id`, optional `mode` | starts a turn. This connection becomes the voice device |
+| `voice.start` | `client_id`, optional `chat_id`, optional `mode`, optional `channel` (`"everything"` default, or `"health"`) | starts a turn. This connection becomes the voice device |
 | `voice.stop` | `client_id` | he tapped again, or about 3 s of silence on the phone |
-| `voice.clip` | `client_id`, optional `chat_id`, optional `mode`, `packets` (list of base64 Opus packets, the whole turn) | sent after a dropped stream, on reconnect, instead of the stream. This connection becomes the voice device |
+| `voice.clip` | `client_id`, optional `chat_id`, optional `mode`, optional `channel` (`"everything"` default, or `"health"`), `packets` (list of base64 Opus packets, the whole turn) | sent after a dropped stream, on reconnect, instead of the stream. This connection becomes the voice device |
 | `voice.hush` | | tapped the orb while it was talking. Stop speaking now |
 
 `client_id` is the same kind of id as `chat.send`: resending a turn with

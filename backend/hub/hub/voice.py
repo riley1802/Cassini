@@ -148,11 +148,12 @@ class _STTFailed(Exception):
 
 
 class _Turn:
-    def __init__(self, conn, client_id, chat_id, mode):
+    def __init__(self, conn, client_id, chat_id, mode, channel=None):
         self.conn = conn
         self.client_id = client_id
         self.chat_id = chat_id
         self.mode = mode
+        self.channel = channel
         self.audio = asyncio.Queue()
         self.final_fut = asyncio.get_running_loop().create_future()
         self.failed = asyncio.Event()
@@ -298,13 +299,13 @@ class Voice:
     # --------------------------------------------------------- app messages
 
     async def start(self, conn, msg):
-        client_id, chat_id, mode = _turn_fields(msg)
-        if await self._replay_duplicate(conn, client_id, mode):
+        client_id, chat_id, mode, channel = _turn_fields(msg)
+        if await self._replay_duplicate(conn, client_id, mode, channel):
             return
         self.claim(conn)
         await self._cancel_others(conn)
         await self._supersede(conn)
-        turn = _Turn(conn, client_id, chat_id, mode)
+        turn = _Turn(conn, client_id, chat_id, mode, channel)
         self._begin(turn, packets=None)
 
     async def stop(self, conn, msg):
@@ -318,14 +319,14 @@ class Voice:
         await turn.audio.put(None)
 
     async def clip(self, conn, msg):
-        client_id, chat_id, mode = _turn_fields(msg)
+        client_id, chat_id, mode, channel = _turn_fields(msg)
         packets = _packets(msg.get("packets"))
-        if await self._replay_duplicate(conn, client_id, mode):
+        if await self._replay_duplicate(conn, client_id, mode, channel):
             return
         self.claim(conn)
         await self._cancel_others(conn)
         await self._supersede(conn)
-        turn = _Turn(conn, client_id, chat_id, mode)
+        turn = _Turn(conn, client_id, chat_id, mode, channel)
         turn.stopping = True
         self._begin(turn, packets=packets)
 
@@ -372,7 +373,7 @@ class Voice:
             if turn.conn is conn and not turn.stopping:
                 await self._cancel_turn(turn)
 
-    async def _replay_duplicate(self, conn, client_id, mode):
+    async def _replay_duplicate(self, conn, client_id, mode, channel=None):
         old = await self.hub.store.find_client_message(client_id)
         if not old:
             return False
@@ -383,7 +384,9 @@ class Voice:
         try:
             await self.hub.chat_send(conn.ws, {
                 "type": "chat.send", "client_id": client_id, "text": text,
-                "chat_id": str(old["chat_id"]), **({"mode": mode} if mode else {}),
+                "chat_id": str(old["chat_id"]),
+                **({"mode": mode} if mode else {}),
+                **({"channel": channel} if channel else {}),
             }, from_voice=False)
         except BadRequest as e:
             await self._send(conn, {"type": "error", "for": "voice.clip", "client_id": client_id,
@@ -564,6 +567,8 @@ class Voice:
             body["chat_id"] = turn.chat_id
         if turn.mode:
             body["mode"] = turn.mode
+        if turn.channel:
+            body["channel"] = turn.channel
         try:
             await self.hub.chat_send(turn.conn.ws, body, from_voice=True)
         except BadRequest as e:
@@ -652,7 +657,10 @@ def _turn_fields(msg):
     chat_id = msg.get("chat_id")
     if chat_id is not None and not isinstance(chat_id, str):
         _bad("chat_id is not a chat id")
-    return client_id, chat_id, mode
+    channel = msg.get("channel")
+    if channel is not None and channel not in db.CHANNELS:
+        _bad(f"channel must be one of {', '.join(db.CHANNELS)}")
+    return client_id, chat_id, mode, channel
 
 
 def _packets(value):

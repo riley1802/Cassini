@@ -55,7 +55,7 @@ private const val DismissVelocity = 1800f
  * scrolled to the top), and it either snaps back or slides away depending on distance and
  * speed. The system back gesture closes it too.
  *
- * [fullHeight] sheets (Settings, Sessions) leave [topGap] of the page showing; others wrap
+ * [fullHeight] sheets (Settings) leave [topGap] of the page showing; others wrap
  * their content (the Add to chat sheet).
  */
 @Composable

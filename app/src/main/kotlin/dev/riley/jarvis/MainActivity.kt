@@ -58,10 +58,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun tabFrom(intent: Intent?): Tab? =
-        if (intent?.getStringExtra(EXTRA_OPEN_TAB) == TAB_SCHEDULE) Tab.Schedule else null
+        tabForOpenExtra(intent?.getStringExtra(EXTRA_OPEN_TAB))
 
     companion object {
         const val EXTRA_OPEN_TAB = "open_tab"
         const val TAB_SCHEDULE = "schedule"
+        const val TAB_HEALTH = "health"
+
+        fun tabForOpenExtra(value: String?): Tab? = when (value) {
+            TAB_SCHEDULE -> Tab.Schedule
+            TAB_HEALTH -> Tab.Health
+            else -> null
+        }
     }
 }

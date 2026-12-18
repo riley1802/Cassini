@@ -120,15 +120,6 @@ class ScreensTest {
         rule.onNodeWithTag("schedule:Approve the backend plan").assertExists()
     }
 
-    @Test fun sessions_sheetExpandsAndCloses() {
-        rule.onNodeWithTag("sessionsButton").performClick()
-        rule.onNodeWithTag("sessionsSheet").assertIsDisplayed()
-        rule.onNodeWithText("Show all 5").performClick()
-        rule.onNodeWithText("Show fewer").assertIsDisplayed()
-        rule.onNodeWithTag("sessionsSheetScrim").assertExists()
-        rule.onNode(hasTestTag("sessionsSheet")).assertExists()
-    }
-
     @Test fun settings_toggleAndDone() {
         rule.onNodeWithTag("avatarButton").performClick()
         rule.onNodeWithTag("settingsSheet").assertIsDisplayed()
@@ -144,5 +135,14 @@ class ScreensTest {
         rule.onNodeWithTag("addTile:Camera").assertIsDisplayed()
         rule.onNodeWithTag("addTile:Photos").assertIsDisplayed()
         rule.onNodeWithTag("addTile:Files").assertIsDisplayed()
+    }
+
+    @Test fun health_tabQuickLogsAndIsolatesChat() {
+        rule.onNodeWithTag("tabHealth").performClick()
+        rule.onNodeWithTag("healthScreen").assertIsDisplayed()
+        rule.onNodeWithTag("quickLogMeal").performClick()
+        rule.onNodeWithTag("quickLogWater").performClick()
+        rule.onNodeWithTag("healthStatsCard").assertIsDisplayed()
+        rule.onNodeWithTag("healthChatSection").assertIsDisplayed()
     }
 }

@@ -164,7 +164,7 @@ schemas = REGISTRY.schemas
 run = REGISTRY.run
 undo = REGISTRY.undo
 
-from . import tools_files, tools_history, tools_memory, tools_problems, tools_time, tools_web, tools_work  # noqa: E402
+from . import tools_files, tools_health, tools_history, tools_memory, tools_problems, tools_time, tools_web, tools_work  # noqa: E402
 
 register(tools_history.SEARCH_HISTORY)
 register(tools_time.CURRENT_TIME)
@@ -183,6 +183,10 @@ register(tools_files.EDIT_USER)
 register(tools_files.EDIT_SOUL)
 register(tools_files.EDIT_OPINION)
 register(tools_files.FORGET)
+register(tools_health.READ_HEALTH_PROFILE)
+register(tools_health.EDIT_HEALTH_PROFILE)
+register(tools_health.LOG_HEALTH)
+register(tools_health.LIST_HEALTH_LOG)
 register_undo("task.add", tools_work.undo_task_add)
 register_undo("task.update", tools_work.undo_task_restore)
 register_undo("task.finish", tools_work.undo_task_restore)
@@ -191,3 +195,6 @@ register_undo("schedule.move", tools_work.undo_schedule_move)
 register_undo("memory.add", tools_memory.undo_memory_add)
 register_undo("problem.add", tools_problems.undo_problem_add)
 register_undo("file.edit", tools_files.undo_file_edit)
+register_undo("health.log.add", tools_health.undo_health_log)
+register_undo("health.plan.add", tools_health.undo_health_plan)
+register_undo("health.plan.update", tools_health.undo_health_plan)

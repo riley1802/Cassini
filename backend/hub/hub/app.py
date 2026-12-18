@@ -26,8 +26,11 @@ import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from . import db
+from . import health_checkins
+from . import health_plan
 from . import prompts
 from . import tools
+from . import tools_health
 from .auth import Auth, Challenge, Fail
 from .dreaming import Dreamer, default_minty_status_url
 from .flint import CHAT, Flint, FlintError
@@ -90,6 +93,12 @@ class Settings:
         self.minty_status_url = env.get("JARVIS_MINTY_STATUS_URL", default_minty_status_url(self.flint_url)).rstrip("/")
         dt = env.get("JARVIS_DREAM_TIMEOUT")
         self.dream_timeout = float(dt) if dt else None
+        # Health check-ins (job 8 step 8): unset by default until Riley chooses gap lengths.
+        meal_gap = env.get("JARVIS_HEALTH_MEAL_GAP_HOURS")
+        water_gap = env.get("JARVIS_HEALTH_WATER_GAP_HOURS")
+        self.health_meal_gap_hours = float(meal_gap) if meal_gap else None
+        self.health_water_gap_hours = float(water_gap) if water_gap else None
+        self.health_checkin_watch_every = float(env.get("JARVIS_HEALTH_CHECKIN_WATCH_EVERY", "300"))
 
 
 class Conn:
@@ -119,6 +128,7 @@ class Hub:
         self.system_prompt = prompts.load_system_prompt()
         self.is_gaming = None
         self.dreamer = Dreamer(self)
+        self.health_checkins = health_checkins.CheckinWatcher(self)
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
@@ -143,6 +153,10 @@ class Hub:
         self._spawn(self.flint.watch(self.s.flint_watch_every))
         if self.s.dream_watch_every > 0:
             self._spawn(self.dreamer.watch())
+        if self.s.health_checkin_watch_every > 0 and (
+            self.s.health_meal_gap_hours is not None or self.s.health_water_gap_hours is not None
+        ):
+            self._spawn(self.health_checkins.watch())
         self.started = time.time()
 
     async def shutdown(self):
@@ -317,6 +331,12 @@ class Hub:
             await self.schedule_delete(msg)
         elif kind == "tool.undo":
             await self.tool_undo(msg)
+        elif kind == "health.sync":
+            await self.health_sync(ws, msg)
+        elif kind == "health.get":
+            await self.health_get(ws, msg)
+        elif kind == "health.log.add":
+            await self.health_log_add(ws, msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
 
@@ -330,7 +350,8 @@ class Hub:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= HISTORY_MAX:
             raise BadRequest(f"limit must be a whole number from 1 to {HISTORY_MAX}")
         before = _history_cursor(msg.get("before"))
-        rows = await self.store.messages_before(before, limit)
+        channel = _channel(msg)
+        rows = await self.store.messages_before(before, limit, channel=channel)
         more = len(rows) > limit
         rows = rows[:limit]
         out = [{
@@ -338,7 +359,7 @@ class Hub:
             "text": r["text"], "at": r["created_at"].isoformat(),
         } for r in reversed(rows)]
         nxt = f"{rows[-1]['created_at'].isoformat()}|{rows[-1]['id']}" if more else None
-        reply = {"type": "chat.history", "messages": out, "next": nxt}
+        reply = {"type": "chat.history", "channel": channel, "messages": out, "next": nxt}
         if isinstance(msg.get("id"), str):
             reply["id"] = msg["id"]
         await ws.send_json(reply)
@@ -442,6 +463,8 @@ class Hub:
         item = item_json(row)
         await ws.send_json({"type": "schedule.ack", "client_id": client_id, "item": item})
         await self.broadcast_except(ws, {"type": "schedule.changed", "item": item})
+        if kind != "health":
+            await health_plan.trigger_day_replan(self, on_date)
 
     async def schedule_delete(self, msg):
         item_id = msg.get("id")
@@ -449,12 +472,15 @@ class Hub:
             raise BadRequest("Automatic runs come from the desktop's timers and can't be "
                              "deleted here.")
         try:
+            existing = await self.store.get_schedule_item(item_id)
             deleted = await self.store.delete_schedule_item(item_id)
         except ValueError:
             raise BadRequest("id is not a schedule item id") from None
         if not deleted:
             raise BadRequest("That item is gone.")
         await self.broadcast({"type": "schedule.deleted", "id": str(item_id)})
+        if existing is not None and existing["kind"] != "health":
+            await health_plan.trigger_day_replan(self, existing["on_date"])
 
     async def tool_undo(self, msg):
         change_id = msg.get("id")
@@ -468,6 +494,169 @@ class Hub:
             except tools.ToolError as e:
                 raise BadRequest(str(e)) from None
         await self.broadcast({"type": "tool.undone", **undone})
+
+    async def health_sync(self, ws, msg):
+        """Idempotently imports Health Connect readings (steps, sleep, heart_rate)."""
+        raw = msg.get("records")
+        if not isinstance(raw, list):
+            raise BadRequest("records must be a list")
+        if len(raw) > 200:
+            raise BadRequest("records cannot have more than 200 items")
+        saved = []
+        for idx, rec in enumerate(raw):
+            if not isinstance(rec, dict):
+                raise BadRequest(f"records[{idx}] must be an object")
+            rkind = rec.get("kind")
+            if rkind not in ("steps", "sleep", "heart_rate"):
+                raise BadRequest("kind must be steps, sleep, or heart_rate")
+            ext_id = rec.get("external_id")
+            if not isinstance(ext_id, str) or not ext_id.strip() or len(ext_id) > 200:
+                raise BadRequest("external_id is required (1 to 200 chars)")
+            ext_id = ext_id.strip()
+            title = rec.get("title")
+            if not isinstance(title, str) or not title.strip() or len(title.strip()) > MAX_TITLE:
+                raise BadRequest(f"title is required (1 to {MAX_TITLE} chars)")
+            title = title.strip()
+            detail = rec.get("detail")
+            if detail is not None:
+                if not isinstance(detail, str) or len(detail.strip()) > MAX_NOTE:
+                    raise BadRequest("detail is invalid")
+                detail = detail.strip() or None
+            val = rec.get("value")
+            if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float))):
+                raise BadRequest("value must be a number")
+            unit = rec.get("unit")
+            if unit is not None:
+                if not isinstance(unit, str) or len(unit.strip()) > 40:
+                    raise BadRequest("unit is invalid")
+                unit = unit.strip() or None
+            on_date = None
+            if rec.get("date") is not None:
+                try:
+                    on_date = date.fromisoformat(rec["date"])
+                except (TypeError, ValueError):
+                    raise BadRequest("date must be YYYY-MM-DD") from None
+            at_time = None
+            if "time" in rec:
+                if rec["time"] is not None:
+                    try:
+                        at_time = datetime.strptime(rec["time"], "%H:%M").time()
+                    except (TypeError, ValueError):
+                        raise BadRequest("time must be HH:MM, 24-hour") from None
+            logged_at = None
+            if rec.get("logged_at") is not None:
+                try:
+                    logged_at = datetime.fromisoformat(str(rec["logged_at"]).replace("Z", "+00:00"))
+                    if logged_at.tzinfo is None:
+                        raise ValueError("missing tz")
+                except (TypeError, ValueError):
+                    raise BadRequest("logged_at must be an ISO timestamp with timezone") from None
+            kwargs = {
+                "detail": detail,
+                "value_num": val,
+                "unit": unit,
+                "logged_at": logged_at,
+                "on_date": on_date,
+                "created_by": "riley",
+                "source": "health_connect",
+                "external_id": ext_id,
+            }
+            if "time" in rec:
+                kwargs["at_time"] = at_time
+            row = await self.store.add_health_log(rkind, title, **kwargs)
+            saved.append(db.health_log_json(row))
+        await ws.send_json({"type": "health.synced", "count": len(saved), "entries": saved})
+
+    async def _health_day_payload(self, day):
+        plan_rows = await self.store.list_health_plan_items(day)
+        log_rows = await self.store.list_health_log(on_date=day)
+        ci_rows = await self.store.list_health_checkins(day)
+        return {
+            "type": "health.day",
+            "date": day.isoformat(),
+            "plan": [db.health_plan_json(r) for r in plan_rows],
+            "logs": [db.health_log_json(r) for r in log_rows],
+            "checkins": [
+                {
+                    "id": str(c["id"]),
+                    "kind": c["kind"],
+                    "title": c["title"],
+                    "body": c["body"],
+                    "sent_at": c["sent_at"].isoformat(),
+                    "acked": c["acked_at"] is not None,
+                }
+                for c in ci_rows
+            ],
+        }
+
+    async def health_get(self, ws, msg):
+        if msg.get("date") is not None:
+            try:
+                day = date.fromisoformat(msg["date"])
+            except (TypeError, ValueError):
+                raise BadRequest("date must be YYYY-MM-DD") from None
+        else:
+            day = self.now().astimezone(db.HEALTH_TZ).date()
+        await ws.send_json(await self._health_day_payload(day))
+
+    async def health_log_add(self, ws, msg):
+        """Logs a quick-tap button entry from the Health tab safely by client_id."""
+        client_id = _client_id(msg)
+        kind = msg.get("kind")
+        if kind not in tools_health.LOG_TOOL_KINDS:
+            raise BadRequest(f"kind must be one of {', '.join(tools_health.LOG_TOOL_KINDS)}")
+        title = _text(msg, "title", MAX_TITLE)
+        detail = _text(msg, "detail", MAX_NOTE, required=False)
+        val = msg.get("value")
+        if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float))):
+            raise BadRequest("value must be a number")
+        unit = _text(msg, "unit", 40, required=False)
+
+        now_utc = self.now()
+        now_local = now_utc.astimezone(db.HEALTH_TZ)
+        if msg.get("date") is not None:
+            try:
+                on_date = date.fromisoformat(msg["date"])
+            except (TypeError, ValueError):
+                raise BadRequest("date must be YYYY-MM-DD") from None
+        else:
+            on_date = now_local.date()
+
+        if msg.get("time") is not None:
+            try:
+                at_time = datetime.strptime(msg["time"], "%H:%M").time()
+            except (TypeError, ValueError):
+                raise BadRequest("time must be HH:MM, 24-hour") from None
+        elif on_date == now_local.date():
+            at_time = now_local.time().replace(tzinfo=None, microsecond=0)
+        else:
+            at_time = datetime.strptime("12:00", "%H:%M").time()
+
+        logged_at = now_utc if (msg.get("date") is None and msg.get("time") is None) else datetime.combine(
+            on_date, at_time, tzinfo=db.HEALTH_TZ
+        ).astimezone(timezone.utc)
+
+        row = await self.store.add_health_log(
+            kind,
+            title,
+            detail=detail,
+            value_num=val,
+            unit=unit,
+            logged_at=logged_at,
+            on_date=on_date,
+            at_time=at_time,
+            created_by="riley",
+            source="button",
+            external_id=f"client:{client_id}",
+        )
+        await ws.send_json({
+            "type": "health.log.ack",
+            "client_id": client_id,
+            "entry": db.health_log_json(row),
+        })
+        if kind == "meal":
+            await health_plan.trigger_day_replan(self, on_date)
+        await self.broadcast(await self._health_day_payload(on_date))
 
     async def chat_send(self, ws, msg, from_voice=False):
         text = msg.get("text")
@@ -483,13 +672,29 @@ class Hub:
         old = await self.store.find_client_message(client_id)
         if old:
             await ws.send_json(_ack(client_id, old["chat_id"], old["id"], old["route"],
-                                    old["route_model"], old["route_by"], duplicate=True))
+                                    old["route_model"], old["route_by"], duplicate=True,
+                                    channel=old["channel_id"]))
             return
+
+        req_channel = _channel(msg) if msg.get("channel") is not None else None
+        existing_channel = None
+        if msg.get("chat_id") is not None:
+            try:
+                existing_channel = await self.store.get_chat_channel(msg.get("chat_id"))
+            except ValueError:
+                raise BadRequest("chat_id is not a chat id") from None
+        if existing_channel is not None:
+            if req_channel is not None and req_channel != existing_channel:
+                raise BadRequest("chat_id belongs to another channel")
+            channel = existing_channel
+        else:
+            channel = req_channel or "everything"
 
         mode = msg.get("mode")
         if mode is not None and mode not in db.MODES:
             raise BadRequest(f"mode must be one of {', '.join(db.MODES)}")
-        chat_id, stored_mode = await self.store.ensure_chat(msg.get("chat_id"), mode or "auto")
+        chat_id, stored_mode = await self.store.ensure_chat(msg.get("chat_id"), mode or "auto",
+                                                            channel=channel)
         if mode and mode != stored_mode:
             await self.store.set_mode(chat_id, mode)
         mode = mode or stored_mode
@@ -498,7 +703,7 @@ class Hub:
             route, model, route_by, result = await self.route(text, mode)
         except RouteError as e:
             await ws.send_json({"type": "chat.error", "client_id": client_id,
-                                "chat_id": str(chat_id), "text": str(e)})
+                                "chat_id": str(chat_id), "channel": channel, "text": str(e)})
             return
         mid = await self.store.add_message(chat_id, "riley", text, client_id=client_id,
                                            route=route, route_model=model, route_by=route_by,
@@ -507,11 +712,11 @@ class Hub:
             # The reply to this message is spoken, sentence by sentence.
             self.voice.arm(mid, client_id)
         on_minty = self.s.mode_models.get(mode) if route == "flint" else None
-        ack = _ack(client_id, chat_id, mid, route, model or on_minty, route_by)
+        ack = _ack(client_id, chat_id, mid, route, model or on_minty, route_by, channel=channel)
         await ws.send_json(ack)
         await self.broadcast_except(ws, {**ack, "type": "chat.message", "text": text})
         if route == "flint":
-            self._spawn(self.ask_flint(chat_id, mid, on_minty))
+            self._spawn(self.ask_flint(chat_id, mid, on_minty, channel=channel))
 
     async def broadcast_except(self, ws, event):
         for other in list(self.clients):
@@ -521,9 +726,17 @@ class Hub:
                 except Exception:  # noqa: BLE001
                     self.clients.discard(other)
 
-    async def ask_flint(self, chat_id, mid, model=None):
+    async def ask_flint(self, chat_id, mid, model=None, channel=None):
+        if channel is None:
+            channel = await self.store.get_chat_channel(chat_id) or "everything"
         history = await self.store.history(chat_id, before=mid, limit=CONTEXT_MESSAGES)
-        messages = await prompts.build_chat_messages(self.store, self.system_prompt, history)
+        extra_sections = None
+        if channel == "health":
+            health_text = await self.store.get_cassini_file("health.md")
+            extra_sections = [("health.md", health_text)]
+        messages = await prompts.build_chat_messages(
+            self.store, self.system_prompt, history, extra_sections=extra_sections
+        )
         # The reply's id is chosen now so voice.say can name it while the
         # text is still arriving. The row is written when the answer is done.
         voice_client = self.voice.pop_armed(mid)
@@ -532,11 +745,12 @@ class Hub:
 
         async def emit(stage, **fields):
             if stage == "delta":
-                event = {"type": "chat.delta", "message_id": str(mid), **fields}
+                event = {"type": "chat.delta", "message_id": str(mid), "channel": channel, **fields}
                 if speech:
                     speech.push(fields.get("text") or "")
             else:
-                event = {"type": "flint.stage", "message_id": str(mid), "stage": stage, **fields}
+                event = {"type": "flint.stage", "message_id": str(mid), "channel": channel,
+                         "stage": stage, **fields}
                 if model:
                     event["model"] = model
             await self.broadcast(event)
@@ -561,7 +775,7 @@ class Hub:
             if speech:
                 speech.hush()
             await self.broadcast({"type": "chat.error", "message_id": str(mid),
-                                  "chat_id": str(chat_id), "text": str(e)})
+                                  "chat_id": str(chat_id), "channel": channel, "text": str(e)})
             return
         for prompt in ctx.prompts:
             if prompt.lower() not in answer.lower():
@@ -571,8 +785,8 @@ class Hub:
         rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid, message_id=reply_id)
         if speech:
             speech.close()
-        reply = {"type": "chat.reply", "chat_id": str(chat_id), "reply_to": str(mid),
-                 "message_id": str(rid), "author": "flint", "text": answer}
+        reply = {"type": "chat.reply", "chat_id": str(chat_id), "channel": channel,
+                 "reply_to": str(mid), "message_id": str(rid), "author": "flint", "text": answer}
         if model:
             reply["model"] = model
         if ctx.used_dates:
@@ -597,6 +811,7 @@ class Hub:
         rid = await self.store.add_message(asked["chat_id"], f"phone-{model}", text,
                                            reply_to=asked["id"])
         await self.broadcast({"type": "chat.reply", "chat_id": str(asked["chat_id"]),
+                              "channel": asked["channel_id"],
                               "reply_to": str(asked["id"]), "message_id": str(rid),
                               "author": f"phone-{model}", "text": text})
         # The phone's answer arrives whole. Speak it one sentence at a time
@@ -677,9 +892,19 @@ task_json = db.task_json
 item_json = db.item_json
 
 
-def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False):
+def _channel(msg, default="everything"):
+    ch = msg.get("channel")
+    if ch is None:
+        return default
+    if ch not in db.CHANNELS:
+        raise BadRequest(f"channel must be one of {', '.join(db.CHANNELS)}")
+    return ch
+
+
+def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False, channel="everything"):
     ack = {"type": "chat.ack", "client_id": client_id, "chat_id": str(chat_id),
-           "message_id": str(mid), "route": route, "model": model, "route_by": route_by}
+           "channel": channel, "message_id": str(mid), "route": route,
+           "model": model, "route_by": route_by}
     if duplicate:
         ack["duplicate"] = True
     return ack

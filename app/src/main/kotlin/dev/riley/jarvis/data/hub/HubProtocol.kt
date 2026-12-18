@@ -1,6 +1,7 @@
 package dev.riley.jarvis.data.hub
 
 import dev.riley.jarvis.data.ChatMode
+import dev.riley.jarvis.data.health.HealthSyncRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
@@ -52,6 +53,39 @@ data class HubToolChange(
     val undone: Boolean = false,
 )
 
+data class HubHealthLogItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val detail: String?,
+    val value: Double?,
+    val unit: String?,
+    val date: String,
+    val time: String?,
+    val source: String,
+)
+
+data class HubHealthPlanItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val detail: String?,
+    val date: String,
+    val time: String?,
+    val status: String,
+    val madeBy: String,
+    val scheduleItemId: String?,
+)
+
+data class HubHealthCheckin(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val body: String,
+    val sentAt: String,
+    val acked: Boolean = false,
+)
+
 sealed interface HubIn {
     data class Ready(val flint: String, val auth: AuthInfo) : HubIn
     data class AuthOk(val method: String, val resumed: Boolean, val resumeToken: String) : HubIn
@@ -73,10 +107,11 @@ sealed interface HubIn {
         val route: String,
         val model: String?,
         val duplicate: Boolean,
+        val channel: String = "everything",
     ) : HubIn
-    data class ChatMessage(val chatId: String, val messageId: String, val text: String) : HubIn
-    data class FlintStage(val messageId: String, val stage: String, val position: Int?) : HubIn
-    data class ChatDelta(val messageId: String, val text: String) : HubIn
+    data class ChatMessage(val chatId: String, val messageId: String, val text: String, val channel: String = "everything") : HubIn
+    data class FlintStage(val messageId: String, val stage: String, val position: Int?, val channel: String = "everything") : HubIn
+    data class ChatDelta(val messageId: String, val text: String, val channel: String = "everything") : HubIn
     data class ChatReply(
         val chatId: String,
         val replyTo: String?,
@@ -85,13 +120,14 @@ sealed interface HubIn {
         val text: String,
         val dates: List<String> = emptyList(),
         val changes: List<HubToolChange> = emptyList(),
+        val channel: String = "everything",
     ) : HubIn
     data class ToolUndone(val id: String, val kind: String? = null, val summary: String? = null) : HubIn
-    data class ChatError(val text: String, val clientId: String?, val messageId: String?) : HubIn
+    data class ChatError(val text: String, val clientId: String?, val messageId: String?, val channel: String = "everything") : HubIn
     /** One stored message from a [ChatHistory] page. [author] is the hub's: riley, flint, phone-fast... */
     data class HistoryItem(val id: String, val chatId: String, val author: String, val text: String)
     /** A page of older messages, oldest first; [next] goes back as the next request's `before`, null when none are older. */
-    data class ChatHistory(val messages: List<HistoryItem>, val next: String?) : HubIn
+    data class ChatHistory(val messages: List<HistoryItem>, val next: String?, val channel: String = "everything") : HubIn
     data class FlintState(val state: String) : HubIn
     data class Error(
         val forType: String?,
@@ -109,6 +145,22 @@ sealed interface HubIn {
     data class ScheduleAck(val clientId: String, val item: HubScheduleItem, val duplicate: Boolean) : HubIn
     data class ScheduleChanged(val item: HubScheduleItem) : HubIn
     data class ScheduleDeleted(val id: String) : HubIn
+    data class HealthSynced(val count: Int) : HubIn
+    data class HealthDay(
+        val date: String,
+        val plan: List<HubHealthPlanItem>,
+        val logs: List<HubHealthLogItem>,
+        val checkins: List<HubHealthCheckin>,
+    ) : HubIn
+    data class HealthLogAck(val clientId: String, val entry: HubHealthLogItem) : HubIn
+    data class HealthCheckin(
+        val id: String,
+        val kind: String,
+        val title: String,
+        val body: String,
+        val date: String,
+        val sentAt: String,
+    ) : HubIn
     data class Pong(val t: Long?) : HubIn
     data class VoicePartial(val clientId: String, val text: String) : HubIn
     data class VoiceFinal(val clientId: String, val text: String) : HubIn
@@ -154,14 +206,25 @@ sealed interface HubIn {
                     route = o.optString("route"),
                     model = o.str("model"),
                     duplicate = o.optBoolean("duplicate"),
+                    channel = o.str("channel") ?: "everything",
                 )
-                "chat.message" -> ChatMessage(o.optString("chat_id"), o.optString("message_id"), o.optString("text"))
+                "chat.message" -> ChatMessage(
+                    chatId = o.optString("chat_id"),
+                    messageId = o.optString("message_id"),
+                    text = o.optString("text"),
+                    channel = o.str("channel") ?: "everything",
+                )
                 "flint.stage" -> FlintStage(
-                    o.optString("message_id"),
-                    o.optString("stage"),
-                    if (o.has("position") && !o.isNull("position")) o.optInt("position") else null,
+                    messageId = o.optString("message_id"),
+                    stage = o.optString("stage"),
+                    position = if (o.has("position") && !o.isNull("position")) o.optInt("position") else null,
+                    channel = o.str("channel") ?: "everything",
                 )
-                "chat.delta" -> ChatDelta(o.optString("message_id"), o.optString("text"))
+                "chat.delta" -> ChatDelta(
+                    messageId = o.optString("message_id"),
+                    text = o.optString("text"),
+                    channel = o.str("channel") ?: "everything",
+                )
                 "chat.reply" -> ChatReply(
                     chatId = o.optString("chat_id"),
                     replyTo = o.str("reply_to"),
@@ -170,6 +233,7 @@ sealed interface HubIn {
                     text = o.optString("text"),
                     dates = o.optJSONArray("dates").strings(),
                     changes = o.optJSONArray("changes").objects().mapNotNull(::toolChange),
+                    channel = o.str("channel") ?: "everything",
                 )
                 "tool.undone" -> ToolUndone(o.optString("id"), o.str("kind"), o.str("summary"))
                 "chat.history" -> ChatHistory(
@@ -177,8 +241,14 @@ sealed interface HubIn {
                         HistoryItem(it.optString("id"), it.optString("chat_id"), it.optString("author"), it.optString("text"))
                     },
                     next = o.str("next"),
+                    channel = o.str("channel") ?: "everything",
                 )
-                "chat.error" -> ChatError(o.optString("text"), o.str("client_id"), o.str("message_id"))
+                "chat.error" -> ChatError(
+                    text = o.optString("text"),
+                    clientId = o.str("client_id"),
+                    messageId = o.str("message_id"),
+                    channel = o.str("channel") ?: "everything",
+                )
                 "flint.state" -> FlintState(o.optString("state"))
                 "error" -> Error(o.str("for"), o.str("client_id"), o.str("reason"), o.str("text"), o.str("id"))
                 "tasks" -> Tasks(o.optJSONArray("items").objects().mapNotNull(::task))
@@ -191,6 +261,23 @@ sealed interface HubIn {
                     ?.let { ScheduleAck(o.optString("client_id"), it, o.optBoolean("duplicate")) } ?: Unknown(type)
                 "schedule.changed" -> item(o.optJSONObject("item"))?.let(::ScheduleChanged) ?: Unknown(type)
                 "schedule.deleted" -> ScheduleDeleted(o.optString("id"))
+                "health.synced" -> HealthSynced(o.optInt("count"))
+                "health.day" -> HealthDay(
+                    date = o.optString("date"),
+                    plan = o.optJSONArray("plan").objects().mapNotNull(::healthPlanItem),
+                    logs = o.optJSONArray("logs").objects().mapNotNull(::healthLogItem),
+                    checkins = o.optJSONArray("checkins").objects().mapNotNull(::healthCheckin),
+                )
+                "health.log.ack" -> healthLogItem(o.optJSONObject("entry"))
+                    ?.let { HealthLogAck(o.optString("client_id"), it) } ?: Unknown(type)
+                "health.checkin" -> HealthCheckin(
+                    id = o.optString("id"),
+                    kind = o.optString("kind"),
+                    title = o.optString("title"),
+                    body = o.optString("body"),
+                    date = o.optString("date"),
+                    sentAt = o.optString("sent_at"),
+                )
                 "pong" -> Pong(if (o.has("t") && !o.isNull("t")) o.optLong("t") else null)
                 "voice.partial" -> VoicePartial(o.optString("client_id"), o.optString("text"))
                 "voice.final" -> VoiceFinal(o.optString("client_id"), o.optString("text"))
@@ -238,6 +325,50 @@ sealed interface HubIn {
                 kind = o.optString("kind"),
                 summary = summary,
                 undone = o.optBoolean("undone"),
+            )
+        }
+
+        private fun healthLogItem(o: JSONObject?): HubHealthLogItem? {
+            val id = o?.str("id") ?: return null
+            val date = o.str("date") ?: return null
+            return HubHealthLogItem(
+                id = id,
+                kind = o.optString("kind"),
+                title = o.optString("title"),
+                detail = o.str("detail"),
+                value = if (o.has("value") && !o.isNull("value")) o.optDouble("value") else null,
+                unit = o.str("unit"),
+                date = date,
+                time = o.str("time"),
+                source = o.optString("source", "chat"),
+            )
+        }
+
+        private fun healthPlanItem(o: JSONObject?): HubHealthPlanItem? {
+            val id = o?.str("id") ?: return null
+            val date = o.str("date") ?: return null
+            return HubHealthPlanItem(
+                id = id,
+                kind = o.optString("kind"),
+                title = o.optString("title"),
+                detail = o.str("detail"),
+                date = date,
+                time = o.str("time"),
+                status = o.optString("status", "planned"),
+                madeBy = o.optString("made_by", "dreaming"),
+                scheduleItemId = o.str("schedule_item_id"),
+            )
+        }
+
+        private fun healthCheckin(o: JSONObject?): HubHealthCheckin? {
+            val id = o?.str("id") ?: return null
+            return HubHealthCheckin(
+                id = id,
+                kind = o.optString("kind"),
+                title = o.optString("title"),
+                body = o.optString("body"),
+                sentAt = o.optString("sent_at"),
+                acked = o.optBoolean("acked"),
             )
         }
 
@@ -289,21 +420,29 @@ sealed interface HubOut {
             if (name != null) o.put("name", name)
         }
     }
-    data class ChatSend(override val clientId: String, val text: String, val chatId: String?, val mode: ChatMode?) : Acked {
+    data class ChatSend(
+        override val clientId: String,
+        val text: String,
+        val chatId: String?,
+        val mode: ChatMode?,
+        val channel: String? = null,
+    ) : Acked {
         override val type = "chat.send"
         override fun fields(o: JSONObject) {
             o.put("client_id", clientId)
             o.put("text", text)
             if (chatId != null) o.put("chat_id", chatId)
             if (mode != null) o.put("mode", mode.wire)
+            if (channel != null) o.put("channel", channel)
         }
     }
     /** A page of messages older than [before] (a hub cursor); null asks for the newest. */
-    data class ChatHistory(val before: String?, val limit: Int? = null) : HubOut {
+    data class ChatHistory(val before: String?, val limit: Int? = null, val channel: String? = null) : HubOut {
         override val type = "chat.history"
         override fun fields(o: JSONObject) {
             if (before != null) o.put("before", before)
             if (limit != null) o.put("limit", limit)
+            if (channel != null) o.put("channel", channel)
         }
     }
     data object TasksList : HubOut { override val type = "tasks.list" }
@@ -358,12 +497,18 @@ sealed interface HubOut {
         override val type = "ping"
         override fun fields(o: JSONObject) { o.put("t", t) }
     }
-    data class VoiceStart(val clientId: String, val chatId: String?, val mode: ChatMode?) : HubOut {
+    data class VoiceStart(
+        val clientId: String,
+        val chatId: String?,
+        val mode: ChatMode?,
+        val channel: String? = null,
+    ) : HubOut {
         override val type = "voice.start"
         override fun fields(o: JSONObject) {
             o.put("client_id", clientId)
             if (chatId != null) o.put("chat_id", chatId)
             if (mode != null) o.put("mode", mode.wire)
+            if (channel != null) o.put("channel", channel)
         }
     }
     data class VoiceStop(val clientId: String) : HubOut {
@@ -376,21 +521,69 @@ sealed interface HubOut {
         val chatId: String?,
         val mode: ChatMode?,
         val packets: List<ByteArray>,
+        val channel: String? = null,
     ) : HubOut {
         override val type = "voice.clip"
         override fun fields(o: JSONObject) {
             o.put("client_id", clientId)
             if (chatId != null) o.put("chat_id", chatId)
             if (mode != null) o.put("mode", mode.wire)
+            if (channel != null) o.put("channel", channel)
             val arr = JSONArray()
             packets.forEach { arr.put(Base64.getEncoder().encodeToString(it)) }
             o.put("packets", arr)
+        }
+    }
+    data class HealthGet(val date: String? = null) : HubOut {
+        override val type = "health.get"
+        override fun fields(o: JSONObject) { if (date != null) o.put("date", date) }
+    }
+    data class HealthLogAdd(
+        override val clientId: String,
+        val kind: String,
+        val title: String,
+        val detail: String? = null,
+        val value: Double? = null,
+        val unit: String? = null,
+        val date: String? = null,
+        val time: String? = null,
+    ) : Acked {
+        override val type = "health.log.add"
+        override fun fields(o: JSONObject) {
+            o.put("client_id", clientId)
+            o.put("kind", kind)
+            o.put("title", title)
+            if (detail != null) o.put("detail", detail)
+            if (value != null) o.put("value", value)
+            if (unit != null) o.put("unit", unit)
+            if (date != null) o.put("date", date)
+            if (time != null) o.put("time", time)
         }
     }
     data object VoiceHush : HubOut { override val type = "voice.hush" }
     data class ToolUndo(val id: String) : HubOut {
         override val type = "tool.undo"
         override fun fields(o: JSONObject) { o.put("id", id) }
+    }
+    data class HealthSync(val records: List<HealthSyncRecord>) : HubOut {
+        override val type = "health.sync"
+        override fun fields(o: JSONObject) {
+            val arr = JSONArray()
+            records.forEach { r ->
+                arr.put(JSONObject().apply {
+                    put("kind", r.kind)
+                    put("external_id", r.externalId)
+                    put("title", r.title)
+                    if (r.detail != null) put("detail", r.detail)
+                    if (r.value != null) put("value", r.value)
+                    if (r.unit != null) put("unit", r.unit)
+                    put("date", r.date)
+                    if (r.time != null) put("time", r.time) else put("time", JSONObject.NULL)
+                    put("logged_at", r.loggedAt)
+                })
+            }
+            o.put("records", arr)
+        }
     }
 
     fun encode(): String = JSONObject().put("type", type).also(::fields).toString()

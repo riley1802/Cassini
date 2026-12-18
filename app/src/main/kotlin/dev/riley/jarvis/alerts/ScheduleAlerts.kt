@@ -55,6 +55,7 @@ fun alertsFor(item: ScheduledItem): List<ScheduleAlert> {
             alert("eve", item.date.minusDays(1).atTime(AlertRules.NIGHT_BEFORE_AT), "Due tomorrow"),
             alert("day", morning, "Due today"),
         )
+        ScheduleKind.Health -> emptyList()
     }
 }
 
