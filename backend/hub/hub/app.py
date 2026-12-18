@@ -330,7 +330,8 @@ class Hub:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= HISTORY_MAX:
             raise BadRequest(f"limit must be a whole number from 1 to {HISTORY_MAX}")
         before = _history_cursor(msg.get("before"))
-        rows = await self.store.messages_before(before, limit)
+        channel = _channel(msg)
+        rows = await self.store.messages_before(before, limit, channel=channel)
         more = len(rows) > limit
         rows = rows[:limit]
         out = [{
@@ -338,7 +339,7 @@ class Hub:
             "text": r["text"], "at": r["created_at"].isoformat(),
         } for r in reversed(rows)]
         nxt = f"{rows[-1]['created_at'].isoformat()}|{rows[-1]['id']}" if more else None
-        reply = {"type": "chat.history", "messages": out, "next": nxt}
+        reply = {"type": "chat.history", "channel": channel, "messages": out, "next": nxt}
         if isinstance(msg.get("id"), str):
             reply["id"] = msg["id"]
         await ws.send_json(reply)
@@ -483,13 +484,29 @@ class Hub:
         old = await self.store.find_client_message(client_id)
         if old:
             await ws.send_json(_ack(client_id, old["chat_id"], old["id"], old["route"],
-                                    old["route_model"], old["route_by"], duplicate=True))
+                                    old["route_model"], old["route_by"], duplicate=True,
+                                    channel=old["channel_id"]))
             return
+
+        req_channel = _channel(msg) if msg.get("channel") is not None else None
+        existing_channel = None
+        if msg.get("chat_id") is not None:
+            try:
+                existing_channel = await self.store.get_chat_channel(msg.get("chat_id"))
+            except ValueError:
+                raise BadRequest("chat_id is not a chat id") from None
+        if existing_channel is not None:
+            if req_channel is not None and req_channel != existing_channel:
+                raise BadRequest("chat_id belongs to another channel")
+            channel = existing_channel
+        else:
+            channel = req_channel or "everything"
 
         mode = msg.get("mode")
         if mode is not None and mode not in db.MODES:
             raise BadRequest(f"mode must be one of {', '.join(db.MODES)}")
-        chat_id, stored_mode = await self.store.ensure_chat(msg.get("chat_id"), mode or "auto")
+        chat_id, stored_mode = await self.store.ensure_chat(msg.get("chat_id"), mode or "auto",
+                                                            channel=channel)
         if mode and mode != stored_mode:
             await self.store.set_mode(chat_id, mode)
         mode = mode or stored_mode
@@ -498,7 +515,7 @@ class Hub:
             route, model, route_by, result = await self.route(text, mode)
         except RouteError as e:
             await ws.send_json({"type": "chat.error", "client_id": client_id,
-                                "chat_id": str(chat_id), "text": str(e)})
+                                "chat_id": str(chat_id), "channel": channel, "text": str(e)})
             return
         mid = await self.store.add_message(chat_id, "riley", text, client_id=client_id,
                                            route=route, route_model=model, route_by=route_by,
@@ -507,11 +524,11 @@ class Hub:
             # The reply to this message is spoken, sentence by sentence.
             self.voice.arm(mid, client_id)
         on_minty = self.s.mode_models.get(mode) if route == "flint" else None
-        ack = _ack(client_id, chat_id, mid, route, model or on_minty, route_by)
+        ack = _ack(client_id, chat_id, mid, route, model or on_minty, route_by, channel=channel)
         await ws.send_json(ack)
         await self.broadcast_except(ws, {**ack, "type": "chat.message", "text": text})
         if route == "flint":
-            self._spawn(self.ask_flint(chat_id, mid, on_minty))
+            self._spawn(self.ask_flint(chat_id, mid, on_minty, channel=channel))
 
     async def broadcast_except(self, ws, event):
         for other in list(self.clients):
@@ -521,9 +538,17 @@ class Hub:
                 except Exception:  # noqa: BLE001
                     self.clients.discard(other)
 
-    async def ask_flint(self, chat_id, mid, model=None):
+    async def ask_flint(self, chat_id, mid, model=None, channel=None):
+        if channel is None:
+            channel = await self.store.get_chat_channel(chat_id) or "everything"
         history = await self.store.history(chat_id, before=mid, limit=CONTEXT_MESSAGES)
-        messages = await prompts.build_chat_messages(self.store, self.system_prompt, history)
+        extra_sections = None
+        if channel == "health":
+            health_text = await self.store.get_cassini_file("health.md")
+            extra_sections = [("health.md", health_text)]
+        messages = await prompts.build_chat_messages(
+            self.store, self.system_prompt, history, extra_sections=extra_sections
+        )
         # The reply's id is chosen now so voice.say can name it while the
         # text is still arriving. The row is written when the answer is done.
         voice_client = self.voice.pop_armed(mid)
@@ -532,11 +557,12 @@ class Hub:
 
         async def emit(stage, **fields):
             if stage == "delta":
-                event = {"type": "chat.delta", "message_id": str(mid), **fields}
+                event = {"type": "chat.delta", "message_id": str(mid), "channel": channel, **fields}
                 if speech:
                     speech.push(fields.get("text") or "")
             else:
-                event = {"type": "flint.stage", "message_id": str(mid), "stage": stage, **fields}
+                event = {"type": "flint.stage", "message_id": str(mid), "channel": channel,
+                         "stage": stage, **fields}
                 if model:
                     event["model"] = model
             await self.broadcast(event)
@@ -561,7 +587,7 @@ class Hub:
             if speech:
                 speech.hush()
             await self.broadcast({"type": "chat.error", "message_id": str(mid),
-                                  "chat_id": str(chat_id), "text": str(e)})
+                                  "chat_id": str(chat_id), "channel": channel, "text": str(e)})
             return
         for prompt in ctx.prompts:
             if prompt.lower() not in answer.lower():
@@ -571,8 +597,8 @@ class Hub:
         rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid, message_id=reply_id)
         if speech:
             speech.close()
-        reply = {"type": "chat.reply", "chat_id": str(chat_id), "reply_to": str(mid),
-                 "message_id": str(rid), "author": "flint", "text": answer}
+        reply = {"type": "chat.reply", "chat_id": str(chat_id), "channel": channel,
+                 "reply_to": str(mid), "message_id": str(rid), "author": "flint", "text": answer}
         if model:
             reply["model"] = model
         if ctx.used_dates:
@@ -597,6 +623,7 @@ class Hub:
         rid = await self.store.add_message(asked["chat_id"], f"phone-{model}", text,
                                            reply_to=asked["id"])
         await self.broadcast({"type": "chat.reply", "chat_id": str(asked["chat_id"]),
+                              "channel": asked["channel_id"],
                               "reply_to": str(asked["id"]), "message_id": str(rid),
                               "author": f"phone-{model}", "text": text})
         # The phone's answer arrives whole. Speak it one sentence at a time
@@ -677,9 +704,19 @@ task_json = db.task_json
 item_json = db.item_json
 
 
-def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False):
+def _channel(msg, default="everything"):
+    ch = msg.get("channel")
+    if ch is None:
+        return default
+    if ch not in db.CHANNELS:
+        raise BadRequest(f"channel must be one of {', '.join(db.CHANNELS)}")
+    return ch
+
+
+def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False, channel="everything"):
     ack = {"type": "chat.ack", "client_id": client_id, "chat_id": str(chat_id),
-           "message_id": str(mid), "route": route, "model": model, "route_by": route_by}
+           "channel": channel, "message_id": str(mid), "route": route,
+           "model": model, "route_by": route_by}
     if duplicate:
         ack["duplicate"] = True
     return ack

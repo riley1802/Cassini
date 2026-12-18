@@ -25,6 +25,7 @@ AGENTS = [
     ("dreaming", "service", "Nightly dreaming"),
 ]
 
+CHANNELS = ("everything", "health")
 MODES = ("auto", "fast", "smart", "flint")
 
 MIGRATIONS = [
@@ -410,6 +411,8 @@ class Store:
 
     async def ensure_chat(self, chat_id=None, mode="auto", channel="everything"):
         """The chat with this id, made if new. Returns (id, mode)."""
+        if channel not in CHANNELS:
+            raise ValueError(f"unknown channel {channel!r}")
         cid = uuid.UUID(str(chat_id)) if chat_id else uuid.uuid4()
         row = await self.pool.fetchrow(
             "INSERT INTO chats (id, channel_id, mode) VALUES ($1, $2, $3)"
@@ -421,6 +424,11 @@ class Store:
         )
         return row["id"], row["mode"]
 
+    async def get_chat_channel(self, chat_id):
+        if chat_id is None:
+            return None
+        return await self.pool.fetchval("SELECT channel_id FROM chats WHERE id = $1", _uuid(chat_id))
+
     async def set_mode(self, chat_id, mode):
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}")
@@ -430,7 +438,7 @@ class Store:
 
     async def find_client_message(self, client_id):
         return await self.pool.fetchrow(
-            "SELECT id, chat_id, route, route_model, route_by FROM messages WHERE client_id = $1",
+            "SELECT id, chat_id, channel_id, route, route_model, route_by FROM messages WHERE client_id = $1",
             client_id,
         )
 
@@ -458,7 +466,7 @@ class Store:
 
     async def get_message(self, message_id):
         return await self.pool.fetchrow(
-            "SELECT id, chat_id, author, text, route, route_model FROM messages WHERE id = $1",
+            "SELECT id, chat_id, channel_id, author, text, route, route_model FROM messages WHERE id = $1",
             uuid.UUID(str(message_id)),
         )
 

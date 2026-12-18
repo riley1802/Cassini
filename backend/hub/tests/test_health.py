@@ -1,10 +1,13 @@
 """Tests for the Health tab, database tables, tools, sync, planning, and check-ins (job 8)."""
 
 from datetime import date, datetime, time, timezone
+import json
+import uuid
 import pytest
 
 from hub import db, tools
 from hub.tools import ToolContext
+from test_hub import recv, send, signed_in, until
 
 
 async def test_health_tables_and_two_way_schedule_sync(dsn):
@@ -115,13 +118,112 @@ async def test_undo_health_log_and_plan(dsn):
         await tools.undo(str(c1["id"]), None, store)
         assert await store.list_health_log(on_date=day) == []
 
-        plan = await store.add_health_plan_item("meal", "Lunch", day, time(12, 30), made_by="cassini")
+        await store.add_health_plan_item("meal", "Lunch", day, time(12, 30), made_by="cassini")
+        plan = await store.list_health_plan_items(day)
         c2 = await ctx.record_change(
-            "plan_health", "health.plan.add", "Planned Lunch", target_id=str(plan["id"]), before=None, after=db.health_plan_json(plan)
+            "plan_health", "health.plan.add", "Planned Lunch", target_id=str(plan[0]["id"]), before=None, after=db.health_plan_json(plan[0])
         )
-        assert await store.get_schedule_item(plan["schedule_item_id"]) is not None
+        assert await store.get_schedule_item(plan[0]["schedule_item_id"]) is not None
         await tools.undo(str(c2["id"]), None, store)
-        assert await store.get_health_plan_item(plan["id"]) is None
-        assert await store.get_schedule_item(plan["schedule_item_id"]) is None
+        assert await store.get_health_plan_item(plan[0]["id"]) is None
+        assert await store.get_schedule_item(plan[0]["schedule_item_id"]) is None
     finally:
         await pool.close()
+
+
+async def test_health_profile_and_channel_isolation(poly_stack):
+    store = poly_stack.hub.store
+    await store.set_cassini_file("health.md", "Goal: 2L water daily.\nSensitive stomach.", who="riley", why="init")
+    poly_stack.hub.s.warm_on_sign_in = False
+
+    async with signed_in(poly_stack) as ws:
+        # 1. Normal Everything chat excludes health.md unless read_health_profile is called.
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [
+                    {"id": "h_r1", "type": "function", "function": {"name": "read_health_profile", "arguments": "{}"}},
+                ],
+            },
+            {"think": [], "answer": ["Checked your profile."]},
+        ]
+        await send(ws, "how should I plan meals today?", mode="flint")
+        ack = await recv(ws)
+        assert ack["channel"] == "everything"
+        rep1 = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+        assert rep1["channel"] == "everything"
+
+        sys_normal = poly_stack.flint.requests[-2]["messages"][0]["content"]
+        assert "Sensitive stomach." not in sys_normal
+        tool_msg = next(m for m in poly_stack.flint.requests[-1]["messages"] if m["role"] == "tool")
+        assert "Sensitive stomach." in tool_msg["content"]
+
+        # 2. edit_health_profile updates health.md and Undo restores it.
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [
+                    {
+                        "id": "h_e1",
+                        "type": "function",
+                        "function": {
+                            "name": "edit_health_profile",
+                            "arguments": json.dumps({"text": "Goal: 2.5L water daily.", "why": "bumped water"}),
+                        },
+                    }
+                ],
+            },
+            {"think": [], "answer": ["Updated health.md."]},
+        ]
+        await send(ws, "raise my water goal", mode="flint", chat_id=ack["chat_id"])
+        await recv(ws)
+        rep2 = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+        assert len(rep2["changes"]) == 1
+        assert await store.get_cassini_file("health.md") == "Goal: 2.5L water daily."
+
+        await ws.send(json.dumps({"type": "tool.undo", "id": rep2["changes"][0]["id"]}))
+        assert (await recv(ws))["type"] == "tool.undone"
+        assert "Sensitive stomach." in await store.get_cassini_file("health.md")
+
+        # 3. Health channel always loads health.md automatically and isolates chat.history.
+        poly_stack.flint.turns = [{"think": [], "answer": ["Got it, keeping meals light."]}]
+        await ws.send(json.dumps({
+            "type": "chat.send",
+            "client_id": str(uuid.uuid4()),
+            "text": "my stomach feels off",
+            "mode": "flint",
+            "channel": "health",
+        }))
+        hack = await recv(ws)
+        assert hack["type"] == "chat.ack" and hack["channel"] == "health"
+        hrep = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+        assert hrep["channel"] == "health"
+
+        sys_health = poly_stack.flint.requests[-1]["messages"][0]["content"]
+        assert "## health.md" in sys_health
+        assert "Sensitive stomach." in sys_health
+
+        # Health history has only health messages; everything history excludes health messages.
+        await ws.send(json.dumps({"type": "chat.history", "channel": "health", "id": "hh"}))
+        hhist = await recv(ws)
+        assert hhist["channel"] == "health"
+        assert [m["text"] for m in hhist["messages"]] == ["my stomach feels off", "Got it, keeping meals light."]
+
+        await ws.send(json.dumps({"type": "chat.history", "id": "eh"}))
+        ehist = await recv(ws)
+        assert ehist["channel"] == "everything"
+        assert all(m["text"] != "my stomach feels off" for m in ehist["messages"])
+
+        # Crossing chat_id between channels is rejected cleanly.
+        await ws.send(json.dumps({
+            "type": "chat.send",
+            "client_id": str(uuid.uuid4()),
+            "chat_id": hack["chat_id"],
+            "channel": "everything",
+            "text": "oops wrong channel",
+            "mode": "flint",
+        }))
+        err = await recv(ws)
+        assert err["type"] == "error" and "channel" in err["text"]

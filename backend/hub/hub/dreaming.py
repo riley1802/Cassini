@@ -189,6 +189,7 @@ class Dreamer:
             event = {
                 "type": "chat.reply",
                 "chat_id": str(chat_id),
+                "channel": "everything",
                 "reply_to": None,
                 "message_id": str(mid),
                 "author": "dreaming",
