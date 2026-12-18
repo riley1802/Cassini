@@ -21,9 +21,9 @@ async def _search_history(ctx, args):
 SEARCH_HISTORY = Tool(
     name="search_history",
     description=(
-        "Search older chat messages, tasks, and schedule items by keyword. "
-        "Use this when Riley asks about past conversations, tasks, or scheduled items "
-        "not shown in the recent messages."
+        "Search older chat messages, tasks, schedule items, memories, and opinions by keyword. "
+        "Use this when Riley asks about past conversations, tasks, scheduled items, saved memories, "
+        "or non-core opinions not shown in the prompt."
     ),
     parameters={
         "type": "object",

@@ -150,7 +150,9 @@ async def test_flint_gets_the_whole_chat(stack):
         await until(ws, lambda e: e["type"] == "chat.reply")
         await send(ws, "two", chat_id=ack["chat_id"])
         await until(ws, lambda e: e["type"] == "chat.reply")
-    roles = [(m["role"], m["content"]) for m in stack.flint.requests[-1]["messages"]]
+    sent = stack.flint.requests[-1]["messages"]
+    assert sent[0]["role"] == "system"
+    roles = [(m["role"], m["content"]) for m in sent[1:]]
     assert roles == [("user", "one"), ("assistant", "Hello from Flint."), ("user", "two")]
 
 
@@ -174,9 +176,11 @@ async def test_flint_gets_only_the_newest_40_messages(stack):
         await until(ws, lambda e: e["type"] == "chat.reply")
 
     sent = stack.flint.requests[-1]["messages"]
-    assert len(sent) == 40
-    assert [m["content"] for m in sent] == [f"msg {i}" for i in range(60, 100)]
-    assert [m["role"] for m in sent] == [
+    assert sent[0]["role"] == "system"
+    chat_sent = sent[1:]
+    assert len(chat_sent) == 40
+    assert [m["content"] for m in chat_sent] == [f"msg {i}" for i in range(60, 100)]
+    assert [m["role"] for m in chat_sent] == [
         "user" if (i % 2 == 0 or i == 99) else "assistant" for i in range(60, 100)
     ]
 

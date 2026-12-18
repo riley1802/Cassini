@@ -26,6 +26,7 @@ import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from . import db
+from . import prompts
 from . import tools
 from .auth import Auth, Challenge, Fail
 from .flint import CHAT, Flint, FlintError
@@ -107,11 +108,16 @@ class Hub:
         self.voice = Voice(self)
         self.now = lambda: datetime.now(timezone.utc)
         self._undo_lock = asyncio.Lock()
+        self.system_prompt = prompts.load_system_prompt()
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, read=600.0), trust_env=False)
         self.store = db.Store(await db.connect(self.s.db_dsn))
+        if await self.store.get_cassini_file("soul.md") is None:
+            await self.store.set_cassini_file(
+                "soul.md", prompts.load_soul_seed(), who="riley", why="Initial soul.md seed"
+            )
         self.auth = Auth(self.store.pool, self.s.rp_id, self.s.app_certs)
         self.flint = Flint(
             self.s.flint_url,
@@ -504,10 +510,7 @@ class Hub:
 
     async def ask_flint(self, chat_id, mid, model=None):
         history = await self.store.history(chat_id, before=mid, limit=CONTEXT_MESSAGES)
-        messages = [
-            {"role": "user" if author == "riley" else "assistant", "content": text}
-            for author, text in history
-        ]
+        messages = await prompts.build_chat_messages(self.store, self.system_prompt, history)
         # The reply's id is chosen now so voice.say can name it while the
         # text is still arriving. The row is written when the answer is done.
         voice_client = self.voice.pop_armed(mid)

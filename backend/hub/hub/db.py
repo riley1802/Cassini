@@ -11,6 +11,8 @@ import uuid
 
 import asyncpg
 
+from . import prompts
+
 # Agents: everything that can write a message has an id (plan item 2).
 AGENTS = [
     ("riley", "person", "Riley"),
@@ -227,12 +229,42 @@ MIGRATIONS = [
     );
     CREATE INDEX problems_live ON problems (created_at DESC) WHERE deleted_at IS NULL;
     """,
+    # 9: Cassini files and full version history (job 3 step 1).
+    """
+    CREATE TABLE cassini_files (
+        name       text PRIMARY KEY,
+        text       text NOT NULL DEFAULT '',
+        updated_at timestamptz NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE cassini_file_versions (
+        id         bigserial PRIMARY KEY,
+        name       text NOT NULL REFERENCES cassini_files (name) ON DELETE CASCADE,
+        text       text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        who        text NOT NULL CHECK (who IN ('riley', 'cassini', 'dreaming')),
+        why        text NOT NULL DEFAULT ''
+    );
+    CREATE INDEX cassini_file_versions_name ON cassini_file_versions (name, created_at DESC, id DESC);
+    """,
+    # 10: searchable opinions table synced from opinions.md (job 3 step 4).
+    """
+    CREATE TABLE opinions (
+        id         bigserial PRIMARY KEY,
+        text       text NOT NULL,
+        is_core    boolean NOT NULL DEFAULT false,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        search     tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
+    );
+    CREATE INDEX opinions_search ON opinions USING GIN (search);
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
 SCHEDULE_KINDS = ("session", "due", "reminder")
-SEARCH_KINDS = ("messages", "tasks", "schedule", "memories")
+SEARCH_KINDS = ("messages", "tasks", "schedule", "memories", "opinions")
 PROBLEM_STATUSES = ("waiting", "approved", "fixing", "fixed", "dismissed")
+FILE_EDITORS = ("riley", "cassini", "dreaming")
 
 
 async def connect(dsn):
@@ -677,6 +709,24 @@ class Store:
                         "text": r["text"],
                     },
                 ))
+        if "opinions" in kinds:
+            rows = await self.pool.fetch(
+                "SELECT text, is_core, updated_at FROM opinions"
+                " WHERE search @@ websearch_to_tsquery('english', $1)"
+                " ORDER BY is_core ASC, updated_at DESC, id DESC LIMIT $2",
+                query, cap,
+            )
+            for r in rows:
+                local_dt = r["updated_at"].astimezone()
+                hits.append((
+                    local_dt,
+                    {
+                        "kind": "opinions",
+                        "date": local_dt.date().isoformat(),
+                        "core": r["is_core"],
+                        "text": r["text"],
+                    },
+                ))
         hits.sort(key=lambda item: item[0], reverse=True)
         return [hit for _, hit in hits[:cap]]
 
@@ -744,6 +794,133 @@ class Store:
             limit,
         )
 
+    # ------------------------------------------------------------ cassini files
+
+    async def get_cassini_file(self, name):
+        return await self.pool.fetchval(
+            "SELECT text FROM cassini_files WHERE name = $1", name
+        )
+
+    async def set_cassini_file(self, name, text, *, who, why=""):
+        if who not in FILE_EDITORS:
+            raise ValueError(f"unknown file editor {who!r}")
+        opinions_entries = None
+        if name == "opinions.md":
+            opinions_entries = prompts.parse_opinions(text)
+            core_count = sum(1 for is_core, _ in opinions_entries if is_core)
+            if core_count > prompts.MAX_CORE_OPINIONS:
+                raise ValueError(
+                    f"Core opinions are capped at {prompts.MAX_CORE_OPINIONS}; demote one before adding another."
+                )
+        async with self.pool.acquire() as con, con.transaction():
+            file_row = await con.fetchrow(
+                "INSERT INTO cassini_files (name, text) VALUES ($1, $2)"
+                " ON CONFLICT (name) DO UPDATE SET text = EXCLUDED.text, updated_at = now()"
+                " RETURNING name, text, updated_at",
+                name, text,
+            )
+            ver_row = await con.fetchrow(
+                "INSERT INTO cassini_file_versions (name, text, who, why)"
+                " VALUES ($1, $2, $3, $4) RETURNING id, name, text, created_at, who, why",
+                name, text, who, why or "",
+            )
+            if opinions_entries is not None:
+                await con.execute("DELETE FROM opinions")
+                if opinions_entries:
+                    await con.executemany(
+                        "INSERT INTO opinions (text, is_core) VALUES ($1, $2)",
+                        [(line, is_core) for is_core, line in opinions_entries],
+                    )
+        return file_row, ver_row
+
+    async def cassini_file_versions(self, name, limit=50):
+        return await self.pool.fetch(
+            "SELECT id, name, text, created_at, who, why FROM cassini_file_versions"
+            " WHERE name = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+            name, limit,
+        )
+
+    async def get_cassini_file_version(self, version_id):
+        return await self.pool.fetchrow(
+            "SELECT id, name, text, created_at, who, why FROM cassini_file_versions WHERE id = $1",
+            version_id,
+        )
+
+    async def forget_file_line(self, name, line):
+        """Removes `line` from current text, every version row, and prior tool_changes; adds no version."""
+        target = line.strip()
+        if not target:
+            raise ValueError("line must be non-empty")
+        is_opinions = name == "opinions.md"
+        matched = False
+        versions_updated = 0
+        async with self.pool.acquire() as con, con.transaction():
+            current = await con.fetchval(
+                "SELECT text FROM cassini_files WHERE name = $1 FOR UPDATE", name
+            )
+            if current is not None:
+                cleaned = _strip_line(current, target, is_opinions=is_opinions)
+                if cleaned != current:
+                    matched = True
+                    await con.execute(
+                        "UPDATE cassini_files SET text = $2, updated_at = now() WHERE name = $1",
+                        name, cleaned,
+                    )
+                if is_opinions:
+                    entries = prompts.parse_opinions(cleaned)
+                    await con.execute("DELETE FROM opinions")
+                    if entries:
+                        await con.executemany(
+                            "INSERT INTO opinions (text, is_core) VALUES ($1, $2)",
+                            [(op, is_core) for is_core, op in entries],
+                        )
+
+            ver_rows = await con.fetch(
+                "SELECT id, text FROM cassini_file_versions WHERE name = $1 FOR UPDATE", name
+            )
+            for vr in ver_rows:
+                cleaned_ver = _strip_line(vr["text"], target, is_opinions=is_opinions)
+                if cleaned_ver != vr["text"]:
+                    matched = True
+                    versions_updated += 1
+                    await con.execute(
+                        "UPDATE cassini_file_versions SET text = $2 WHERE id = $1",
+                        vr["id"], cleaned_ver,
+                    )
+
+            change_rows = await con.fetch(
+                "SELECT id, before, after FROM tool_changes WHERE target_id = $1 FOR UPDATE",
+                name,
+            )
+            for cr in change_rows:
+                before = dict(cr["before"]) if isinstance(cr["before"], dict) else cr["before"]
+                after = dict(cr["after"]) if isinstance(cr["after"], dict) else cr["after"]
+                changed = False
+                for snap in (before, after):
+                    if isinstance(snap, dict) and isinstance(snap.get("text"), str):
+                        cleaned_snap = _strip_line(snap["text"], target, is_opinions=is_opinions)
+                        if cleaned_snap != snap["text"]:
+                            snap["text"] = cleaned_snap
+                            changed = True
+                if changed:
+                    no_diff = (
+                        isinstance(before, dict)
+                        and isinstance(after, dict)
+                        and before.get("text") == after.get("text")
+                    )
+                    if no_diff:
+                        await con.execute(
+                            "UPDATE tool_changes SET before = $2, after = $3,"
+                            " undone_at = coalesce(undone_at, now()) WHERE id = $1",
+                            cr["id"], before, after,
+                        )
+                    else:
+                        await con.execute(
+                            "UPDATE tool_changes SET before = $2, after = $3 WHERE id = $1",
+                            cr["id"], before, after,
+                        )
+        return {"matched": matched, "versions_updated": versions_updated}
+
     # ------------------------------------------------------------ tool changes
 
     _CHANGE_COLS = "id, message_id, actor, tool, kind, target_id, summary, before, after, undone_at, created_at"
@@ -798,6 +975,18 @@ def item_json(r):
             "date": r["on_date"].isoformat(),
             "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
             "by": r["created_by"]}
+
+
+def _strip_line(text, target, *, is_opinions=False):
+    kept = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s == target:
+            continue
+        if is_opinions and s == f"{prompts.CORE_PREFIX}{target}":
+            continue
+        kept.append(raw)
+    return "\n".join(kept)
 
 
 def _uuid(value):
