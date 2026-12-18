@@ -148,3 +148,70 @@ async def test_dream_sends_day_messages_and_files_and_records_dreaming_version(p
     assert changes[0]["actor"] == "dreaming"
     assert changes[0]["kind"] == "file.edit"
 
+
+async def test_morning_summary_sent_on_first_app_open_with_undo_per_line(poly_stack):
+    store = poly_stack.hub.store
+    await store.set_cassini_file("user.md", "Original user.", who="riley", why="init")
+    await store.set_cassini_file("opinions.md", "[core] Original opinion.", who="riley", why="init")
+
+    poly_stack.hub.now = lambda: datetime(2026, 12, 22, 10, 5, tzinfo=timezone.utc)
+    poly_stack.hub.s.warm_on_sign_in = False
+    poly_stack.flint.turns = [
+        {
+            "think": [],
+            "answer": [],
+            "tool_calls": [
+                {
+                    "id": "c_d_user",
+                    "type": "function",
+                    "function": {
+                        "name": "edit_user",
+                        "arguments": json.dumps({"text": "Original user.\nPrefers tea.", "why": "mentioned tea"}),
+                    },
+                },
+                {
+                    "id": "c_d_op",
+                    "type": "function",
+                    "function": {
+                        "name": "edit_opinion",
+                        "arguments": json.dumps({
+                            "action": "add",
+                            "opinion": "Tea is underrated.",
+                            "core": False,
+                            "why": "tea chat",
+                        }),
+                    },
+                },
+            ],
+        },
+        {"think": [], "answer": ["Updated user.md and opinions.md."]},
+    ]
+
+    run = await poly_stack.hub.dreamer.tick()
+    assert run["status"] == "ran"
+
+    # Next time Riley opens the app and signs in, Cassini's first message is the summary.
+    async with signed_in(poly_stack) as ws:
+        summary = await recv(ws)
+        assert summary["type"] == "chat.reply"
+        assert summary["reply_to"] is None
+        assert summary["author"] == "dreaming"
+        assert len(summary["changes"]) == 2
+        for ch in summary["changes"]:
+            assert ch["summary"] in summary["text"]
+            assert ch["undone"] is False
+
+        # Undo the second change (opinions.md) while keeping the first (user.md).
+        await ws.send(json.dumps({"type": "tool.undo", "id": summary["changes"][1]["id"]}))
+        undone = await recv(ws)
+        assert undone["type"] == "tool.undone"
+
+    assert await store.get_cassini_file("user.md") == "Original user.\nPrefers tea."
+    assert await store.get_cassini_file("opinions.md") == "[core] Original opinion."
+
+    # Signing in a second time does not resend the already-delivered summary.
+    async with signed_in(poly_stack) as ws:
+        await ws.send(json.dumps({"type": "ping", "t": 99}))
+        assert await recv(ws) == {"type": "pong", "t": 99}
+
+

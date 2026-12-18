@@ -79,7 +79,7 @@ sealed interface HubIn {
     data class ChatDelta(val messageId: String, val text: String) : HubIn
     data class ChatReply(
         val chatId: String,
-        val replyTo: String,
+        val replyTo: String?,
         val messageId: String,
         val author: String,
         val text: String,
@@ -164,7 +164,7 @@ sealed interface HubIn {
                 "chat.delta" -> ChatDelta(o.optString("message_id"), o.optString("text"))
                 "chat.reply" -> ChatReply(
                     chatId = o.optString("chat_id"),
-                    replyTo = o.optString("reply_to"),
+                    replyTo = o.str("reply_to"),
                     messageId = o.optString("message_id"),
                     author = o.optString("author"),
                     text = o.optString("text"),

@@ -245,6 +245,7 @@ class Hub:
                                  "resume_token": token})
         if self.s.warm_on_sign_in and self.s.mode_models.get("auto"):
             self._spawn(self.flint.warm(self.s.mode_models["auto"]))
+        await self.dreamer.deliver_pending_summary()
 
     async def passkey_add(self, conn, msg):
         kind = msg.get("type")

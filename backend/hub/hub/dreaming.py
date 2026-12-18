@@ -78,6 +78,7 @@ async def check_minty_ready(hub):
 class Dreamer:
     def __init__(self, hub):
         self.hub = hub
+        self._summary_lock = asyncio.Lock()
 
     def model(self):
         return (
@@ -156,6 +157,46 @@ class Dreamer:
 
         logger.info("Nightly dreaming completed for %s (%d edits)", dream_date.isoformat(), len(ctx.changes))
         return await store.finish_dream_run(run_id, status="ran", reason="completed", summary=answer)
+
+    async def deliver_pending_summary(self):
+        """Sends any unsent morning dreaming summary once the user opens the app."""
+        async with self._summary_lock:
+            store = self.hub.store
+            run = await store.pending_morning_summary()
+            if run is None:
+                return None
+            change_rows = await store.list_tool_changes(dream_run_id=run["id"])
+            if not change_rows:
+                await store.mark_morning_summary_sent(run["id"], message_id=None)
+                return None
+            lines = ["Good morning, Sir. Here's what I updated while dreaming:"]
+            lines.extend(f"- {r['summary']}" for r in change_rows)
+            text = "\n".join(lines)
+            changes = [
+                {
+                    "id": str(r["id"]),
+                    "kind": r["kind"],
+                    "summary": r["summary"],
+                    "undone": r["undone_at"] is not None,
+                }
+                for r in change_rows
+            ]
+            chat_id = await store.latest_chat_id()
+            if chat_id is None:
+                chat_id, _ = await store.ensure_chat(mode="auto")
+            mid = await store.add_message(chat_id, "dreaming", text, reply_to=None)
+            await store.mark_morning_summary_sent(run["id"], message_id=mid)
+            event = {
+                "type": "chat.reply",
+                "chat_id": str(chat_id),
+                "reply_to": None,
+                "message_id": str(mid),
+                "author": "dreaming",
+                "text": text,
+                "changes": changes,
+            }
+            await self.hub.broadcast(event)
+            return event
 
     async def _build_messages(self, local_now):
         hub = self.hub
