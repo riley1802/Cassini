@@ -1,8 +1,9 @@
 """Tests for Cassini files, prompts, opinions, editing, seeding, and forgetting (job 3)."""
 
+import json
 import pytest
 
-from hub import db, prompts
+from hub import db, prompts, tools
 from test_hub import recv, send, signed_in, until
 
 
@@ -91,4 +92,56 @@ async def test_core_opinions_capped_at_75_and_rest_searchable(dsn):
         assert len(prompts.core_opinions_block(await store.get_cassini_file("opinions.md")).splitlines()) == 75
     finally:
         await pool.close()
+
+
+async def test_edit_user_soul_opinion_tools_and_undo(poly_stack):
+    store = poly_stack.hub.store
+    await store.set_cassini_file("user.md", "Lives in Canyon, TX.", who="riley", why="init")
+    await store.set_cassini_file("soul.md", "Short and plain.", who="riley", why="init")
+
+    poly_stack.hub.s.warm_on_sign_in = False
+    async with signed_in(poly_stack) as ws:
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [
+                    {
+                        "id": "c_u",
+                        "type": "function",
+                        "function": {"name": "edit_user", "arguments": json.dumps({"text": "Lives in Canyon, TX.\nPrefers titanium accents.", "why": "noted preference"})},
+                    },
+                    {
+                        "id": "c_s",
+                        "type": "function",
+                        "function": {"name": "edit_soul", "arguments": json.dumps({"text": "Short and plain.\nCalls Sir.", "why": "clarified address"})},
+                    },
+                    {
+                        "id": "c_o",
+                        "type": "function",
+                        "function": {"name": "edit_opinion", "arguments": json.dumps({"action": "add", "opinion": "Orange belongs nowhere in UI.", "core": True, "why": "observed dislike"})},
+                    },
+                ],
+            },
+            {"think": [], "answer": ["Updated all three files."]},
+        ]
+        await send(ws, "update files", mode="flint")
+        await recv(ws)
+        reply = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+
+        assert len(reply["changes"]) == 3
+        assert await store.get_cassini_file("user.md") == "Lives in Canyon, TX.\nPrefers titanium accents."
+        assert await store.get_cassini_file("soul.md") == "Short and plain.\nCalls Sir."
+        assert "[core] Orange belongs nowhere in UI." in await store.get_cassini_file("opinions.md")
+
+        # Undo all three and verify previous versions restored.
+        for ch in reply["changes"]:
+            await ws.send(json.dumps({"type": "tool.undo", "id": ch["id"]}))
+            assert (await recv(ws))["type"] == "tool.undone"
+
+    assert await store.get_cassini_file("user.md") == "Lives in Canyon, TX."
+    assert await store.get_cassini_file("soul.md") == "Short and plain."
+    assert await store.get_cassini_file("opinions.md") == ""
+    assert await store.search("Orange", kind="opinions") == []
+
 
