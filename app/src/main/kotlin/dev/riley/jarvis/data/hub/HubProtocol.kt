@@ -1,6 +1,7 @@
 package dev.riley.jarvis.data.hub
 
 import dev.riley.jarvis.data.ChatMode
+import dev.riley.jarvis.data.health.HealthSyncRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
@@ -109,6 +110,7 @@ sealed interface HubIn {
     data class ScheduleAck(val clientId: String, val item: HubScheduleItem, val duplicate: Boolean) : HubIn
     data class ScheduleChanged(val item: HubScheduleItem) : HubIn
     data class ScheduleDeleted(val id: String) : HubIn
+    data class HealthSynced(val count: Int) : HubIn
     data class Pong(val t: Long?) : HubIn
     data class VoicePartial(val clientId: String, val text: String) : HubIn
     data class VoiceFinal(val clientId: String, val text: String) : HubIn
@@ -191,6 +193,7 @@ sealed interface HubIn {
                     ?.let { ScheduleAck(o.optString("client_id"), it, o.optBoolean("duplicate")) } ?: Unknown(type)
                 "schedule.changed" -> item(o.optJSONObject("item"))?.let(::ScheduleChanged) ?: Unknown(type)
                 "schedule.deleted" -> ScheduleDeleted(o.optString("id"))
+                "health.synced" -> HealthSynced(o.optInt("count"))
                 "pong" -> Pong(if (o.has("t") && !o.isNull("t")) o.optLong("t") else null)
                 "voice.partial" -> VoicePartial(o.optString("client_id"), o.optString("text"))
                 "voice.final" -> VoiceFinal(o.optString("client_id"), o.optString("text"))
@@ -391,6 +394,26 @@ sealed interface HubOut {
     data class ToolUndo(val id: String) : HubOut {
         override val type = "tool.undo"
         override fun fields(o: JSONObject) { o.put("id", id) }
+    }
+    data class HealthSync(val records: List<HealthSyncRecord>) : HubOut {
+        override val type = "health.sync"
+        override fun fields(o: JSONObject) {
+            val arr = JSONArray()
+            records.forEach { r ->
+                arr.put(JSONObject().apply {
+                    put("kind", r.kind)
+                    put("external_id", r.externalId)
+                    put("title", r.title)
+                    if (r.detail != null) put("detail", r.detail)
+                    if (r.value != null) put("value", r.value)
+                    if (r.unit != null) put("unit", r.unit)
+                    put("date", r.date)
+                    if (r.time != null) put("time", r.time) else put("time", JSONObject.NULL)
+                    put("logged_at", r.loggedAt)
+                })
+            }
+            o.put("records", arr)
+        }
     }
 
     fun encode(): String = JSONObject().put("type", type).also(::fields).toString()

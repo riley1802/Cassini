@@ -1,6 +1,7 @@
 package dev.riley.jarvis.data.hub
 
 import dev.riley.jarvis.data.ChatMode
+import dev.riley.jarvis.data.health.HealthSyncRecord
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -220,5 +221,34 @@ class HubProtocolTest {
         assertNull(morning.replyTo)
         assertEquals("dreaming", morning.author)
         assertEquals("d1", morning.changes.single().id)
+    }
+
+    @Test
+    fun healthSyncMessagesRoundTrip() {
+        val out = JSONObject(
+            HubOut.HealthSync(
+                listOf(
+                    HealthSyncRecord(
+                        kind = "steps",
+                        externalId = "steps:2026-12-17",
+                        title = "5,100 steps",
+                        detail = null,
+                        value = 5100.0,
+                        unit = "steps",
+                        date = "2026-12-17",
+                        time = null,
+                        loggedAt = "2026-12-17T20:00:00Z",
+                    ),
+                ),
+            ).encode(),
+        )
+        assertEquals("health.sync", out.getString("type"))
+        val rec = out.getJSONArray("records").getJSONObject(0)
+        assertEquals("steps:2026-12-17", rec.getString("external_id"))
+        assertEquals(5100.0, rec.getDouble("value"), 0.0)
+        assertTrue(rec.isNull("time"))
+
+        val ack = HubIn.parse("""{"type":"health.synced","count":1}""") as HubIn.HealthSynced
+        assertEquals(1, ack.count)
     }
 }

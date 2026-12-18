@@ -18,6 +18,7 @@ coreKtx = "1.19.1"
 okhttp = "5.3.2"
 # Passkeys. The Play services part carries passkeys from Google Password Manager.
 credentials = "1.5.0"
+healthConnect = "1.1.0"
 orgJson = "20250517"
 
 [libraries]
@@ -40,6 +41,7 @@ okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
 androidx-credentials-play = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
+androidx-health-connect = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
 
 [plugins]

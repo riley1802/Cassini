@@ -311,3 +311,49 @@ async def test_log_health_and_list_health_log_with_meds_and_undo(poly_stack):
         assert (await recv(ws))["type"] == "tool.undone"
         remaining = await store.list_health_log(on_date=date(2026, 12, 17))
         assert [(r["kind"], r["title"]) for r in remaining] == [("water", "Water bottle")]
+
+
+async def test_health_sync_over_websocket_is_idempotent(stack):
+    store = stack.hub.store
+    async with signed_in(stack) as ws:
+        payload = {
+            "type": "health.sync",
+            "records": [
+                {
+                    "kind": "steps",
+                    "external_id": "steps:2026-12-17",
+                    "title": "4,200 steps",
+                    "value": 4200,
+                    "unit": "steps",
+                    "date": "2026-12-17",
+                    "time": None,
+                    "logged_at": "2026-12-17T18:00:00+00:00",
+                },
+                {
+                    "kind": "sleep",
+                    "external_id": "sleep:sess-1",
+                    "title": "Sleep (7h 30m)",
+                    "value": 450,
+                    "unit": "min",
+                    "date": "2026-12-17",
+                    "time": "07:00",
+                    "logged_at": "2026-12-17T13:00:00+00:00",
+                },
+            ],
+        }
+        await ws.send(json.dumps(payload))
+        ack1 = await recv(ws)
+        assert ack1["type"] == "health.synced" and ack1["count"] == 2
+
+        # Re-sending with updated steps overwrites the same steps row idempotently.
+        payload["records"][0]["title"] = "7,100 steps"
+        payload["records"][0]["value"] = 7100
+        await ws.send(json.dumps(payload))
+        ack2 = await recv(ws)
+        assert ack2["type"] == "health.synced" and ack2["count"] == 2
+
+        rows = await store.list_health_log(on_date=date(2026, 12, 17))
+        assert len(rows) == 2
+        by_ext = {r["external_id"]: r for r in rows}
+        assert by_ext["steps:2026-12-17"]["value_num"] == 7100.0
+        assert by_ext["sleep:sess-1"]["value_num"] == 450.0

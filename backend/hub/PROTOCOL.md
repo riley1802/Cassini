@@ -101,6 +101,7 @@ switches. An answer with no text is sent as `chat.error`.
 | `schedule.add` | `client_id`, `kind` (`session`/`due`/`reminder`), `title`, `date` (`YYYY-MM-DD`), optional `time` (`HH:MM`, 24-hour), optional `detail` | answered with `schedule.ack` |
 | `schedule.delete` | `id` | delete an added item; automatic runs can't be deleted |
 | `tool.undo` | `id` (change id from `chat.reply`'s `changes`) | undo a change Cassini made while answering; restores the `before` state from `tool_changes` and broadcasts `tool.undone` |
+| `health.sync` | `records`: list of `{kind` (`steps`/`sleep`/`heart_rate`), `external_id`, `title`, optional `detail`, `value`, `unit`, `date`, `time`, `logged_at}` | idempotently import Health Connect readings from the phone (`source: health_connect`) |
 | `ping` | optional `t` | answered with `pong` and the same `t` (also before sign-in) |
 
 `mode` is `auto`, `fast`, `smart` or `flint`. A new chat starts on `auto`.
@@ -139,6 +140,7 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `schedule.ack` | `client_id`, `item`, (`duplicate`) | stored, to the device that added it |
 | `schedule.changed` | `item` | added on another device |
 | `schedule.deleted` | `id` | to every device |
+| `health.synced` | `count`, `entries` | confirms `health.sync` records were stored or updated idempotently |
 | `error` | `for`, `client_id`, `id` (when the message had one), `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take; `text` can be shown as is |
 
 ## Flint's stages

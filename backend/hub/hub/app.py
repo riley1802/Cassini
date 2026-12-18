@@ -317,6 +317,8 @@ class Hub:
             await self.schedule_delete(msg)
         elif kind == "tool.undo":
             await self.tool_undo(msg)
+        elif kind == "health.sync":
+            await self.health_sync(ws, msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
 
@@ -469,6 +471,78 @@ class Hub:
             except tools.ToolError as e:
                 raise BadRequest(str(e)) from None
         await self.broadcast({"type": "tool.undone", **undone})
+
+    async def health_sync(self, ws, msg):
+        """Idempotently imports Health Connect readings (steps, sleep, heart_rate)."""
+        raw = msg.get("records")
+        if not isinstance(raw, list):
+            raise BadRequest("records must be a list")
+        if len(raw) > 200:
+            raise BadRequest("records cannot have more than 200 items")
+        saved = []
+        for idx, rec in enumerate(raw):
+            if not isinstance(rec, dict):
+                raise BadRequest(f"records[{idx}] must be an object")
+            rkind = rec.get("kind")
+            if rkind not in ("steps", "sleep", "heart_rate"):
+                raise BadRequest("kind must be steps, sleep, or heart_rate")
+            ext_id = rec.get("external_id")
+            if not isinstance(ext_id, str) or not ext_id.strip() or len(ext_id) > 200:
+                raise BadRequest("external_id is required (1 to 200 chars)")
+            ext_id = ext_id.strip()
+            title = rec.get("title")
+            if not isinstance(title, str) or not title.strip() or len(title.strip()) > MAX_TITLE:
+                raise BadRequest(f"title is required (1 to {MAX_TITLE} chars)")
+            title = title.strip()
+            detail = rec.get("detail")
+            if detail is not None:
+                if not isinstance(detail, str) or len(detail.strip()) > MAX_NOTE:
+                    raise BadRequest("detail is invalid")
+                detail = detail.strip() or None
+            val = rec.get("value")
+            if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float))):
+                raise BadRequest("value must be a number")
+            unit = rec.get("unit")
+            if unit is not None:
+                if not isinstance(unit, str) or len(unit.strip()) > 40:
+                    raise BadRequest("unit is invalid")
+                unit = unit.strip() or None
+            on_date = None
+            if rec.get("date") is not None:
+                try:
+                    on_date = date.fromisoformat(rec["date"])
+                except (TypeError, ValueError):
+                    raise BadRequest("date must be YYYY-MM-DD") from None
+            at_time = None
+            if "time" in rec:
+                if rec["time"] is not None:
+                    try:
+                        at_time = datetime.strptime(rec["time"], "%H:%M").time()
+                    except (TypeError, ValueError):
+                        raise BadRequest("time must be HH:MM, 24-hour") from None
+            logged_at = None
+            if rec.get("logged_at") is not None:
+                try:
+                    logged_at = datetime.fromisoformat(str(rec["logged_at"]).replace("Z", "+00:00"))
+                    if logged_at.tzinfo is None:
+                        raise ValueError("missing tz")
+                except (TypeError, ValueError):
+                    raise BadRequest("logged_at must be an ISO timestamp with timezone") from None
+            kwargs = {
+                "detail": detail,
+                "value_num": val,
+                "unit": unit,
+                "logged_at": logged_at,
+                "on_date": on_date,
+                "created_by": "riley",
+                "source": "health_connect",
+                "external_id": ext_id,
+            }
+            if "time" in rec:
+                kwargs["at_time"] = at_time
+            row = await self.store.add_health_log(rkind, title, **kwargs)
+            saved.append(db.health_log_json(row))
+        await ws.send_json({"type": "health.synced", "count": len(saved), "entries": saved})
 
     async def chat_send(self, ws, msg, from_voice=False):
         text = msg.get("text")
