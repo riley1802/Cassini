@@ -357,3 +357,57 @@ async def test_health_sync_over_websocket_is_idempotent(stack):
         by_ext = {r["external_id"]: r for r in rows}
         assert by_ext["steps:2026-12-17"]["value_num"] == 7100.0
         assert by_ext["sleep:sess-1"]["value_num"] == 450.0
+
+
+async def test_nightly_health_plan_runs_at_background_and_mirrors_schedule(poly_stack):
+    store = poly_stack.hub.store
+    day = date(2026, 12, 23)
+    await store.set_cassini_file(
+        "health.md", "Prefer breakfast after 08:30. Lunch away from 12:00 lab.", who="riley", why="init"
+    )
+    await store.add_task("Finish systems report", status="todo")
+    await store.add_schedule_item("session", "Systems lab", day, time(12, 0))
+    await store.add_health_log(
+        "meal", "Dinner", on_date=date(2026, 12, 22), at_time=time(19, 0), source="button"
+    )
+
+    # 4:05 AM Central on 2026-12-23 -> 10:05 UTC
+    poly_stack.hub.now = lambda: datetime(2026, 12, 23, 10, 5, tzinfo=timezone.utc)
+    plan_json = json.dumps({
+        "items": [
+            {"time": "08:45", "kind": "meal", "title": "Breakfast", "detail": "Eggs and oats"},
+            {"time": "13:15", "kind": "meal", "title": "Lunch", "detail": "After Systems lab"},
+            {"time": "15:30", "kind": "water", "title": "Hydrate", "detail": "16 oz water"},
+        ]
+    })
+    poly_stack.flint.turns = [
+        {"think": [], "answer": ["Dreaming complete."]},
+        {"think": [], "answer": [plan_json]},
+    ]
+
+    run = await poly_stack.hub.dreamer.tick()
+    assert run["status"] == "ran"
+
+    # Both calls used Qwen3.6; the second carried schedule, tasks, health.md, and recent logs.
+    chat_reqs = [r for r in poly_stack.flint.requests if r.get("max_tokens") != 1]
+    assert len(chat_reqs) == 2
+    assert chat_reqs[1]["model"] == "qwen3.6-test"
+    plan_prompt = chat_reqs[1]["messages"][1]["content"]
+    assert "Systems lab" in plan_prompt
+    assert "Finish systems report" in plan_prompt
+    assert "Prefer breakfast after 08:30." in plan_prompt
+    assert "Dinner" in plan_prompt
+
+    planned = await store.list_health_plan_items(day)
+    assert [(p["kind"], p["title"], p["at_time"], p["made_by"]) for p in planned] == [
+        ("meal", "Breakfast", time(8, 45), "dreaming"),
+        ("meal", "Lunch", time(13, 15), "dreaming"),
+        ("water", "Hydrate", time(15, 30), "dreaming"),
+    ]
+    sched_rows = await store.schedule_items(day, day)
+    health_sched = [s for s in sched_rows if s["kind"] == "health"]
+    assert [(s["title"], s["at_time"], s["created_by"]) for s in health_sched] == [
+        ("Breakfast", time(8, 45), "dreaming"),
+        ("Lunch", time(13, 15), "dreaming"),
+        ("Hydrate", time(15, 30), "dreaming"),
+    ]

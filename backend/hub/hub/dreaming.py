@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import prompts, tools
+from . import health_plan, prompts, tools
 from .flint import BACKGROUND, FlintError
 
 logger = logging.getLogger("hub.dreaming")
@@ -156,7 +156,13 @@ class Dreamer:
             return await store.finish_dream_run(run_id, status="failed", reason=str(e))
 
         logger.info("Nightly dreaming completed for %s (%d edits)", dream_date.isoformat(), len(ctx.changes))
-        return await store.finish_dream_run(run_id, status="ran", reason="completed", summary=answer)
+        finished = await store.finish_dream_run(run_id, status="ran", reason="completed", summary=answer)
+        try:
+            if await health_plan.has_health_context(hub, dream_date):
+                await health_plan.generate_daily_health_plan(hub, dream_date, made_by="dreaming")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Nightly health plan failed for %s: %s", dream_date.isoformat(), e)
+        return finished
 
     async def deliver_pending_summary(self):
         """Sends any unsent morning dreaming summary once the user opens the app."""
