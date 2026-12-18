@@ -506,10 +506,7 @@ class Hub:
 
     async def ask_flint(self, chat_id, mid, model=None):
         history = await self.store.history(chat_id, before=mid, limit=CONTEXT_MESSAGES)
-        messages = [
-            {"role": "user" if author == "riley" else "assistant", "content": text}
-            for author, text in history
-        ]
+        messages = await prompts.build_chat_messages(self.store, self.system_prompt, history)
         # The reply's id is chosen now so voice.say can name it while the
         # text is still arriving. The row is written when the answer is done.
         voice_client = self.voice.pop_armed(mid)
