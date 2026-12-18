@@ -258,6 +258,55 @@ async def _move_schedule_item(ctx, args):
     return {"ok": True, "change_id": str(change["id"]), "item": item}
 
 
+async def undo_task_add(hub, store, row, actor="riley"):
+    deleted = await store.delete_task(row["target_id"], actor=actor)
+    if deleted is None:
+        raise ToolError("Nothing left to undo; that task is already gone.")
+    if hub is not None:
+        await hub.broadcast({"type": "task.deleted", "id": str(deleted["id"])})
+
+
+async def undo_task_restore(hub, store, row, actor="riley"):
+    before = row["before"]
+    if not isinstance(before, dict):
+        raise ToolError("Cannot restore that task; no previous state was saved.")
+    restored = await store.restore_task(row["target_id"], before, actor=actor)
+    if restored is None:
+        raise ToolError("Nothing left to undo; that task is already gone.")
+    if hub is not None:
+        await hub.broadcast({"type": "task.changed", "task": db.task_json(restored)})
+
+
+async def undo_schedule_add(hub, store, row, actor="riley"):
+    deleted = await store.delete_schedule_item(row["target_id"])
+    if not deleted:
+        raise ToolError("Nothing left to undo; that schedule item is already gone.")
+    if hub is not None:
+        await hub.broadcast({"type": "schedule.deleted", "id": str(row["target_id"])})
+
+
+async def undo_schedule_move(hub, store, row, actor="riley"):
+    before = row["before"]
+    if not isinstance(before, dict):
+        raise ToolError("Cannot restore that schedule item; no previous state was saved.")
+    on_date = date.fromisoformat(before["date"])
+    at_time = datetime.strptime(before["time"], "%H:%M").time() if before.get("time") else None
+    restored = await store.update_schedule_item(
+        row["target_id"],
+        kind=before["kind"],
+        title=before["title"],
+        detail=before.get("detail"),
+        clear_detail=(before.get("detail") is None),
+        on_date=on_date,
+        at_time=at_time,
+        clear_time=(at_time is None),
+    )
+    if restored is None:
+        raise ToolError("Nothing left to undo; that schedule item is already gone.")
+    if hub is not None:
+        await hub.broadcast({"type": "schedule.changed", "item": db.item_json(restored)})
+
+
 LIST_TASKS = Tool(
     name="list_tasks",
     description="List Riley's tasks and agent tasks with their ids, titles, notes, and statuses.",

@@ -242,4 +242,39 @@ class HubChatRepositoryTest {
         assertEquals(listOf("2026-12-08", "2026-12-03"), reply.sourceDates)
         assertEquals("from Dec 3 · Searching old messages 1 s", ReplySteps.caption(reply.steps, reply.sourceDates))
     }
+
+    @Test
+    fun replyChangesShowAndUndoMarksThemUndone() = runTest(UnconfinedTestDispatcher()) {
+        val out = mutableListOf<HubOut>()
+        var socketOk = true
+        val repo = HubChatRepository(frames, { sent += it }, ids, backgroundScope, sendOut = { out += it; socketOk })
+        repo.send(Channel.EVERYTHING_ID, "add buy milk")
+        frames.emit(ack(sent.single()))
+
+        frames.emit(
+            HubIn.ChatReply(
+                "chat-1", "m1", "r1", "flint", "Added it.",
+                changes = listOf(HubToolChange("ch-1", "task.add", "Added task: Buy milk", false)),
+            ),
+        )
+        val change = repo.messages.value.last().changes.single()
+        assertEquals("Added task: Buy milk", change.summary)
+        assertFalse(change.undone)
+
+        // When offline, undo reverts pending and does not stay stuck.
+        socketOk = false
+        repo.undoChange("ch-1")
+        assertFalse(repo.messages.value.last().changes.single().undoPending)
+
+        // When online, undo sends tool.undo and waits for tool.undone.
+        socketOk = true
+        repo.undoChange("ch-1")
+        assertTrue(repo.messages.value.last().changes.single().undoPending)
+        assertEquals(HubOut.ToolUndo("ch-1"), out.last())
+
+        frames.emit(HubIn.ToolUndone("ch-1", "task.add", "Added task: Buy milk"))
+        val done = repo.messages.value.last().changes.single()
+        assertTrue(done.undone)
+        assertFalse(done.undoPending)
+    }
 }

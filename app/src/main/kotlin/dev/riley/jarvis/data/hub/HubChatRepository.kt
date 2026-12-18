@@ -8,11 +8,14 @@ import dev.riley.jarvis.data.ChatMessage
 import dev.riley.jarvis.data.ChatMode
 import dev.riley.jarvis.data.ChatRepository
 import dev.riley.jarvis.data.ReplyStep
+import dev.riley.jarvis.data.ToolChange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,9 +51,11 @@ class HubChatRepository(
     private val now: () -> Long = System::currentTimeMillis,
     /** Asks the hub for a page of older messages; false when the socket is down. */
     private val requestHistory: (HubOut.ChatHistory) -> Boolean = { false },
+    /** Sends a direct frame such as [HubOut.ToolUndo]; false when the socket is down. */
+    private val sendOut: (HubOut) -> Boolean = { false },
 ) : ChatRepository {
     constructor(hub: HubClient, chatIds: ChatIdStore, scope: CoroutineScope) :
-        this(hub.frames, hub::sendChat, chatIds, scope, requestHistory = hub::requestHistory)
+        this(hub.frames, hub::sendChat, chatIds, scope, requestHistory = hub::requestHistory, sendOut = hub::send)
 
     private val ids = AtomicLong(0)
     private val state = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -61,6 +66,8 @@ class HubChatRepository(
 
     private val _loadingOlder = MutableStateFlow(false)
     override val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+    private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    override val errors: Flow<String> = _errors.asSharedFlow()
     /** Where the next page starts (the hub's cursor), and whether the hub has nothing older. */
     private var historyCursor: String? = null
     private var historyDone = false
@@ -125,6 +132,28 @@ class HubChatRepository(
         sendChat(out)
     }
 
+    override fun undoChange(changeId: String) {
+        val sentOk = synchronized(lock) {
+            val found = state.value.any { msg -> msg.changes.any { it.id == changeId && !it.undone && !it.undoPending } }
+            if (!found) return
+            updateChange(changeId) { it.copy(undoPending = true) }
+            sendOut(HubOut.ToolUndo(changeId))
+        }
+        if (!sentOk) {
+            synchronized(lock) { updateChange(changeId) { it.copy(undoPending = false) } }
+            _errors.tryEmit(HubTaskRepository.OFFLINE)
+        }
+    }
+
+    private fun updateChange(changeId: String, change: (ToolChange) -> ToolChange) {
+        state.update { all ->
+            all.map { msg ->
+                if (msg.changes.none { it.id == changeId }) msg
+                else msg.copy(changes = msg.changes.map { if (it.id == changeId) change(it) else it })
+            }
+        }
+    }
+
     private fun onFrame(frame: HubIn) {
         synchronized(lock) { onFrameLocked(frame) }
     }
@@ -141,7 +170,13 @@ class HubChatRepository(
                 if (older.isNotEmpty()) state.update { older + it }
                 _loadingOlder.value = false
             }
-            is HubIn.Error -> if (frame.forType == "chat.history") _loadingOlder.value = false
+            is HubIn.Error -> {
+                if (frame.forType == "chat.history") _loadingOlder.value = false
+                if (frame.forType == "tool.undo") {
+                    frame.id?.let { cid -> updateChange(cid) { it.copy(undoPending = false) } }
+                    frame.text?.let { _errors.tryEmit(it) }
+                }
+            }
             is HubIn.ChatAck -> {
                 shownIds += frame.messageId
                 if (chatId != frame.chatId) {
@@ -198,9 +233,11 @@ class HubChatRepository(
                         pending = false,
                         steps = closeSteps(it.steps, now()),
                         sourceDates = frame.dates,
+                        changes = frame.changes.map { c -> ToolChange(c.id, c.kind, c.summary, c.undone) },
                     )
                 }
             }
+            is HubIn.ToolUndone -> updateChange(frame.id) { it.copy(undone = true, undoPending = false) }
             is HubIn.VoiceFinal -> {
                 if (frame.text.isBlank()) return
                 val local = ids.incrementAndGet()

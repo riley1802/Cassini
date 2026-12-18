@@ -194,5 +194,23 @@ class HubProtocolTest {
             """{"type":"chat.reply","chat_id":"c","reply_to":"m","message_id":"r","author":"flint","text":"Hi."}""",
         ) as HubIn.ChatReply
         assertEquals(emptyList<String>(), plain.dates)
+        assertEquals(emptyList<HubToolChange>(), plain.changes)
+    }
+
+    @Test
+    fun readsToolChangesAndToolUndoRoundTrip() {
+        val reply = HubIn.parse(
+            """{"type":"chat.reply","chat_id":"c","reply_to":"m","message_id":"r","author":"flint",
+                "text":"Added.","changes":[{"id":"ch1","kind":"task.add","summary":"Added task: Buy milk","undone":false}]}""",
+        ) as HubIn.ChatReply
+        assertEquals(listOf(HubToolChange("ch1", "task.add", "Added task: Buy milk", false)), reply.changes)
+
+        val undone = HubIn.parse("""{"type":"tool.undone","id":"ch1","kind":"task.add","summary":"Added task: Buy milk"}""") as HubIn.ToolUndone
+        assertEquals("ch1", undone.id)
+        assertEquals("task.add", undone.kind)
+
+        val out = JSONObject(HubOut.ToolUndo("ch1").encode())
+        assertEquals("tool.undo", out.getString("type"))
+        assertEquals("ch1", out.getString("id"))
     }
 }

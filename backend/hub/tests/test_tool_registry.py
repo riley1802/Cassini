@@ -191,3 +191,143 @@ async def test_schedule_tools_record_changes_and_broadcast(poly_stack):
     assert changes[1]["after"]["date"] == "2026-12-21"
 
 
+async def test_reply_lists_changes_and_tool_undo_restores_every_kind(poly_stack):
+    poly_stack.hub.s.warm_on_sign_in = False
+    async with signed_in(poly_stack) as a, signed_in(poly_stack) as b:
+        # 1) task.add -> tool.undo deletes task and broadcasts task.deleted + tool.undone
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [{
+                    "id": "c_t_add",
+                    "type": "function",
+                    "function": {"name": "add_task", "arguments": json.dumps({"title": "Take out trash"})},
+                }],
+            },
+            {"think": [], "answer": ["Added that task."]},
+        ]
+        await send(a, "add take out trash", mode="flint")
+        await recv(a)
+        await recv(b)
+        events = await until(a, lambda e: e["type"] == "chat.reply")
+        reply = events[-1]
+        assert len(reply["changes"]) == 1
+        ch_add = reply["changes"][0]
+        assert ch_add["kind"] == "task.add"
+        assert ch_add["summary"] == "Added task: Take out trash"
+        assert ch_add["undone"] is False
+        # Drain chat.changed + chat.reply on b
+        await until(b, lambda e: e["type"] == "chat.reply")
+
+        await a.send(json.dumps({"type": "tool.undo", "id": ch_add["id"]}))
+        ev_a = [await recv(a), await recv(a)]
+        ev_b = [await recv(b), await recv(b)]
+        assert {e["type"] for e in ev_a} == {"task.deleted", "tool.undone"}
+        assert {e["type"] for e in ev_b} == {"task.deleted", "tool.undone"}
+        assert await poly_stack.hub.store.tasks() == []
+
+        # Re-undoing fails cleanly.
+        await a.send(json.dumps({"type": "tool.undo", "id": ch_add["id"]}))
+        err = await recv(a)
+        assert err["type"] == "error" and err["for"] == "tool.undo" and "already undone" in err["text"]
+
+        # 2) task.update & task.finish undo
+        task_row = await poly_stack.hub.store.add_task("Draft report", note="v1", status="todo")
+        tid = str(task_row["id"])
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [
+                    {
+                        "id": "c_t_upd",
+                        "type": "function",
+                        "function": {"name": "update_task", "arguments": json.dumps({"id": tid, "title": "Final report", "note": "v2", "status": "working"})},
+                    },
+                    {
+                        "id": "c_t_fin",
+                        "type": "function",
+                        "function": {"name": "finish_task", "arguments": json.dumps({"id": tid})},
+                    },
+                ],
+            },
+            {"think": [], "answer": ["Updated and finished."]},
+        ]
+        await send(a, "finish report", mode="flint")
+        await recv(a)
+        await recv(b)
+        rep2 = (await until(a, lambda e: e["type"] == "chat.reply"))[-1]
+        await until(b, lambda e: e["type"] == "chat.reply")
+        ch_upd, ch_fin = rep2["changes"]
+
+        # Undo finish -> back to working (not done)
+        await a.send(json.dumps({"type": "tool.undo", "id": ch_fin["id"]}))
+        und_fin = [await recv(a), await recv(a)]
+        await until(b, lambda e: e["type"] == "tool.undone")
+        t_after_fin = await poly_stack.hub.store.get_task(tid)
+        assert t_after_fin["status"] == "working" and t_after_fin["done_at"] is None
+        assert any(e["type"] == "task.changed" and e["task"]["status"] == "working" for e in und_fin)
+
+        # Undo update -> back to Draft report, v1, todo
+        await a.send(json.dumps({"type": "tool.undo", "id": ch_upd["id"]}))
+        await until(a, lambda e: e["type"] == "tool.undone")
+        await until(b, lambda e: e["type"] == "tool.undone")
+        t_after_upd = await poly_stack.hub.store.get_task(tid)
+        assert (t_after_upd["title"], t_after_upd["note"], t_after_upd["status"]) == ("Draft report", "v1", "todo")
+
+        # 3) schedule.add & schedule.move undo
+        sched_row = await poly_stack.hub.store.add_schedule_item(
+            "session", "Study", date(2026, 12, 22), detail="Chapter 3"
+        )
+        sid = str(sched_row["id"])
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [
+                    {
+                        "id": "c_s_add",
+                        "type": "function",
+                        "function": {"name": "add_schedule_item", "arguments": json.dumps({"title": "Quiz", "kind": "due", "date": "2026-12-23"})},
+                    },
+                    {
+                        "id": "c_s_mov",
+                        "type": "function",
+                        "function": {"name": "move_schedule_item", "arguments": json.dumps({"id": sid, "date": "2026-12-24", "time": "10:00"})},
+                    },
+                ],
+            },
+            {"think": [], "answer": ["Scheduled and moved."]},
+        ]
+        await send(a, "add quiz and move study", mode="flint")
+        await recv(a)
+        await recv(b)
+        rep3 = (await until(a, lambda e: e["type"] == "chat.reply"))[-1]
+        await until(b, lambda e: e["type"] == "chat.reply")
+        ch_s_add, ch_s_mov = rep3["changes"]
+
+        # Undo schedule.add -> item deleted
+        await a.send(json.dumps({"type": "tool.undo", "id": ch_s_add["id"]}))
+        und_s_add = [await recv(a), await recv(a)]
+        await until(b, lambda e: e["type"] == "tool.undone")
+        assert any(e["type"] == "schedule.deleted" for e in und_s_add)
+        assert await poly_stack.hub.store.schedule_items(date(2026, 12, 23), date(2026, 12, 23)) == []
+
+        # Undo schedule.move -> restored to 2026-12-22, all-day, Chapter 3
+        await a.send(json.dumps({"type": "tool.undo", "id": ch_s_mov["id"]}))
+        await until(a, lambda e: e["type"] == "tool.undone")
+        await until(b, lambda e: e["type"] == "tool.undone")
+        restored_s = await poly_stack.hub.store.get_schedule_item(sid)
+        assert restored_s["on_date"] == date(2026, 12, 22)
+        assert restored_s["at_time"] is None
+        assert restored_s["detail"] == "Chapter 3"
+
+        # Invalid or missing change id returns error
+        await a.send(json.dumps({"type": "tool.undo", "id": "bad"}))
+        assert (await recv(a))["type"] == "error"
+        await a.send(json.dumps({"type": "tool.undo", "id": str(uuid.uuid4())}))
+        assert (await recv(a))["type"] == "error"
+
+
+

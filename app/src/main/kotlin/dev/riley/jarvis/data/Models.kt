@@ -23,6 +23,17 @@ data class ChatMessage(
     val steps: List<ReplyStep> = emptyList(),
     /** ISO dates (YYYY-MM-DD) of old items used to answer this reply, if the search tool found hits. */
     val sourceDates: List<String> = emptyList(),
+    /** Changes Cassini made while answering this reply, each shown with an Undo button. */
+    val changes: List<ToolChange> = emptyList(),
+)
+
+/** One change Cassini made while answering ("Added task: Buy milk"), undoable from chat. */
+data class ToolChange(
+    val id: String,
+    val kind: String,
+    val summary: String,
+    val undone: Boolean = false,
+    val undoPending: Boolean = false,
 )
 
 /** One stage of a reply ("Loading model"), from when the hub reported it to when the next began. */

@@ -41,11 +41,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.riley.jarvis.data.Attachment
 import dev.riley.jarvis.data.Author
 import dev.riley.jarvis.data.ChatMessage
 import dev.riley.jarvis.data.ReplySteps
+import dev.riley.jarvis.data.ToolChange
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +96,7 @@ fun ChatScreen(
     onMode: (ChatMode) -> Unit = {},
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
+    onUndoChange: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     // Pulling down once the list is at its top (or has nothing in it yet) asks for older messages.
@@ -140,7 +144,7 @@ fun ChatScreen(
                 }
             }
             items(messages, key = { it.id }) { message ->
-                Bubble(message, Modifier.animateItem())
+                Bubble(message, onUndoChange, Modifier.animateItem())
             }
         }
         Column(
@@ -193,7 +197,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
+private fun Bubble(message: ChatMessage, onUndoChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = JarvisTheme.colors
     val mine = message.author == Author.User
     Box(modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -231,6 +235,9 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
             if (mine) Text(message.text, style = JarvisTheme.type.body, color = textColor, modifier = textModifier)
             else MarkdownText(message.text, color = textColor, modifier = textModifier)
         }
+        if (!mine && !message.pending && message.changes.isNotEmpty()) {
+            ToolChangesList(message.changes, onUndoChange, Modifier.padding(top = 6.dp))
+        }
         if (!mine && !message.pending) {
             // Answered: source date tag (if any) and how long each stage took, faded, under the answer.
             ReplySteps.caption(message.steps, message.sourceDates)?.let {
@@ -242,6 +249,71 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
                 )
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun ToolChangesList(
+    changes: List<ToolChange>,
+    onUndoChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = JarvisTheme.colors
+    Column(
+        modifier.widthIn(max = 300.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        changes.forEach { change ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(JarvisShapes.card)
+                    .background(metal(c.surface, c.background))
+                    .border(1.dp, c.outline, JarvisShapes.card)
+                    .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                    .testTag("toolChange:${change.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    change.summary,
+                    style = JarvisTheme.type.caption.copy(
+                        textDecoration = if (change.undone) TextDecoration.LineThrough else null,
+                    ),
+                    color = if (change.undone) c.textTertiary else c.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).testTag("toolChangeLine:${change.id}"),
+                )
+                if (change.undone) {
+                    Text(
+                        "Undone",
+                        style = JarvisTheme.type.caption,
+                        color = c.textTertiary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("toolChangeUndone:${change.id}"),
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .clip(JarvisShapes.chip)
+                            .background(metal(c.steelTop, c.steelBottom))
+                            .border(1.dp, c.outlineStrong, JarvisShapes.chip)
+                            .pressable(
+                                enabled = !change.undoPending,
+                                onClick = { onUndoChange(change.id) },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("undoChange:${change.id}"),
+                    ) {
+                        Text(
+                            if (change.undoPending) "Undoing" else "Undo",
+                            style = JarvisTheme.type.caption,
+                            color = if (change.undoPending) c.textTertiary else c.accent,
+                        )
+                    }
+                }
+            }
         }
     }
 }

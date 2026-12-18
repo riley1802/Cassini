@@ -101,6 +101,7 @@ class Hub:
         self.timers = Timers(settings.schedule_timers, binary=settings.systemd_analyze)
         self.voice = Voice(self)
         self.now = lambda: datetime.now(timezone.utc)
+        self._undo_lock = asyncio.Lock()
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
@@ -290,6 +291,8 @@ class Hub:
             await self.schedule_add(ws, msg)
         elif kind == "schedule.delete":
             await self.schedule_delete(msg)
+        elif kind == "tool.undo":
+            await self.tool_undo(msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
 
@@ -429,6 +432,19 @@ class Hub:
             raise BadRequest("That item is gone.")
         await self.broadcast({"type": "schedule.deleted", "id": str(item_id)})
 
+    async def tool_undo(self, msg):
+        change_id = msg.get("id")
+        try:
+            uuid.UUID(str(change_id))
+        except ValueError:
+            raise BadRequest("id is not a change id") from None
+        async with self._undo_lock:
+            try:
+                undone = await tools.undo(change_id, self, self.store, actor="riley")
+            except tools.ToolError as e:
+                raise BadRequest(str(e)) from None
+        await self.broadcast({"type": "tool.undone", **undone})
+
     async def chat_send(self, ws, msg, from_voice=False):
         text = msg.get("text")
         client_id = msg.get("client_id")
@@ -535,6 +551,8 @@ class Hub:
             reply["model"] = model
         if ctx.used_dates:
             reply["dates"] = sorted(ctx.used_dates)
+        if ctx.changes:
+            reply["changes"] = ctx.changes
         await self.broadcast(reply)
 
     async def phone_reply(self, msg):

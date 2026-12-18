@@ -64,6 +64,9 @@ class ChatViewModel(
         viewModelScope.launch {
             voice.errors.collect { _error.value = it }
         }
+        viewModelScope.launch {
+            chat.errors.collect { _error.value = it }
+        }
     }
 
     private var cameraTarget: CameraTarget? = null
@@ -80,6 +83,8 @@ class ChatViewModel(
 
     /** Scrolled past the top of what is shown: fetch the page before it. */
     fun loadOlder() = chat.loadOlder()
+
+    fun undoChange(changeId: String) = chat.undoChange(changeId)
 
     /** Sends text and attachments together; returns whether anything was sent. */
     fun send(): Boolean {

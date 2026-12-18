@@ -100,6 +100,7 @@ switches. An answer with no text is sent as `chat.error`.
 | `schedule.list` | optional `days` (1 to 62, default 7) | answered with `schedule`: today and the next `days - 1` days |
 | `schedule.add` | `client_id`, `kind` (`session`/`due`/`reminder`), `title`, `date` (`YYYY-MM-DD`), optional `time` (`HH:MM`, 24-hour), optional `detail` | answered with `schedule.ack` |
 | `schedule.delete` | `id` | delete an added item; automatic runs can't be deleted |
+| `tool.undo` | `id` (change id from `chat.reply`'s `changes`) | undo a change Cassini made while answering; restores the `before` state from `tool_changes` and broadcasts `tool.undone` |
 | `ping` | optional `t` | answered with `pong` and the same `t` (also before sign-in) |
 
 `mode` is `auto`, `fast`, `smart` or `flint`. A new chat starts on `auto`.
@@ -125,7 +126,8 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `chat.message` | as `chat.ack` plus `text` | another device sent a message |
 | `flint.stage` | `message_id`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |
 | `chat.delta` | `message_id`, `text` | the next piece of Flint's answer |
-| `chat.reply` | `chat_id`, `reply_to`, `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any) | a finished answer, to every connected device |
+| `chat.reply` | `chat_id`, `reply_to`, `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any), optional `changes` (list of `{id, kind, summary, undone}` for tool mutations made while answering) | a finished answer, to every connected device |
+| `tool.undone` | `id`, `kind`, `summary` | a change from `chat.reply`'s `changes` was undone, to every connected device |
 | `chat.mode` | `chat_id`, `mode` | a chat's switch changed |
 | `flint.state` | `state` | Flint's state changed |
 | `chat.error` | `text`, and `client_id` or `message_id`, `chat_id` | something went wrong; `text` is written to be shown to Riley as is |

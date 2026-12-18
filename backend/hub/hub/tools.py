@@ -120,6 +120,25 @@ class ToolRegistry:
             return json.dumps({"error": str(e)})
         return result if isinstance(result, str) else json.dumps(result)
 
+    async def undo(self, change_id, hub, store, actor="riley"):
+        row = await store.get_tool_change(change_id)
+        if row is None:
+            raise ToolError("That change does not exist.")
+        if row["undone_at"] is not None:
+            raise ToolError("That change was already undone.")
+        handler = self._undo.get(row["kind"])
+        if handler is None:
+            raise ToolError("That change cannot be undone.")
+        await handler(hub, store, row, actor=actor)
+        updated = await store.mark_tool_change_undone(row["id"])
+        if updated is None:
+            raise ToolError("That change was already undone.")
+        return {
+            "id": str(row["id"]),
+            "kind": row["kind"],
+            "summary": row["summary"],
+        }
+
 
 REGISTRY = ToolRegistry()
 register = REGISTRY.register
@@ -127,6 +146,7 @@ register_undo = REGISTRY.register_undo
 list_tools = REGISTRY.list
 schemas = REGISTRY.schemas
 run = REGISTRY.run
+undo = REGISTRY.undo
 
 from . import tools_history, tools_time, tools_work  # noqa: E402
 
@@ -139,3 +159,8 @@ register(tools_work.FINISH_TASK)
 register(tools_work.LIST_SCHEDULE)
 register(tools_work.ADD_SCHEDULE_ITEM)
 register(tools_work.MOVE_SCHEDULE_ITEM)
+register_undo("task.add", tools_work.undo_task_add)
+register_undo("task.update", tools_work.undo_task_restore)
+register_undo("task.finish", tools_work.undo_task_restore)
+register_undo("schedule.add", tools_work.undo_schedule_add)
+register_undo("schedule.move", tools_work.undo_schedule_move)
