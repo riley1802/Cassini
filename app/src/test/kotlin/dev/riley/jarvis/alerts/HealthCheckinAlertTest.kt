@@ -1,11 +1,16 @@
 package dev.riley.jarvis.alerts
 
 import dev.riley.jarvis.MainActivity
+import dev.riley.jarvis.data.ScheduleKind
+import dev.riley.jarvis.data.ScheduledItem
 import dev.riley.jarvis.data.hub.HubIn
 import dev.riley.jarvis.ui.shell.Tab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalTime
 
 class HealthCheckinAlertTest {
     @Test
@@ -25,5 +30,6 @@ class HealthCheckinAlertTest {
         assertNull(MainActivity.tabForOpenExtra("unknown"))
         assertNull(MainActivity.tabForOpenExtra(null))
         assertEquals("health", HealthCheckinAlerts.CHANNEL_ID)
+        assertTrue(alertsFor(ScheduledItem("h1", "Lunch", ScheduleKind.Health, LocalDate.of(2026, 12, 25), LocalTime.of(12, 0))).isEmpty())
     }
 }

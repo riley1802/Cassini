@@ -35,6 +35,7 @@ class HubVoiceController(
     private val mic: MicCapture,
     private val player: SayPlayer,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val channel: () -> String? = { null },
 ) : VoiceController {
     private val _state = MutableStateFlow(VoiceState())
     override val state: StateFlow<VoiceState> = _state.asStateFlow()
@@ -111,7 +112,7 @@ class HubVoiceController(
         pendingClip = false
         silence.reset()
         val id = clientId ?: return
-        if (!hub.send(HubOut.VoiceStart(id, chatId(), mode()))) streamBroken = true
+        if (!hub.send(HubOut.VoiceStart(id, chatId(), mode(), channel()))) streamBroken = true
         Log.i(TAG, "voice.start sent")
         listening = true
         _state.value = VoiceState(
@@ -167,7 +168,7 @@ class HubVoiceController(
             goIdle()
             return
         }
-        if (hub.send(HubOut.VoiceClip(id, chatId(), mode(), clip))) {
+        if (hub.send(HubOut.VoiceClip(id, chatId(), mode(), clip, channel()))) {
             Log.i(TAG, "voice.clip sent")
             pendingClip = false
         }

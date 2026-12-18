@@ -127,7 +127,12 @@ data class Artifact(
 data class Channel(val id: Long, val name: String) {
     companion object {
         const val EVERYTHING_ID = 1L
+        const val HEALTH_ID = 2L
         val Everything = Channel(EVERYTHING_ID, "Everything")
+        val Health = Channel(HEALTH_ID, "Health")
+
+        fun wireName(id: Long): String = if (id == HEALTH_ID) "health" else "everything"
+        fun idForWire(wire: String?): Long = if (wire == "health") HEALTH_ID else EVERYTHING_ID
     }
 }
 
@@ -183,9 +188,84 @@ enum class ScheduleKind(val label: String) {
     AutomaticRun("Automatic run"),
     /** A time set aside to go over something together. */
     Session("Planned session"),
-    /** The day something is due; it has no time of day. */
+    /** A due date; it has no time of day. */
     DueDate("Due date"),
     Reminder("Reminder"),
+    /** A health plan item (meal, water, rest) synced from the Health tab. */
+    Health("Health"),
+}
+
+/** What kind of entry sits in the Health log or day plan. */
+enum class HealthEntryKind(val wire: String, val label: String) {
+    Meal("meal", "Meal"),
+    Snack("snack", "Snack"),
+    Water("water", "Water"),
+    Med("med", "Medication"),
+    Sleep("sleep", "Sleep"),
+    Note("note", "Note"),
+    Steps("steps", "Steps"),
+    HeartRate("heart_rate", "Heart rate"),
+    ;
+
+    companion object {
+        fun fromWire(wire: String): HealthEntryKind =
+            entries.firstOrNull { it.wire == wire } ?: Note
+    }
+}
+
+enum class HealthPlanStatus(val wire: String) {
+    Planned("planned"),
+    Done("done"),
+    Skipped("skipped"),
+    ;
+
+    companion object {
+        fun fromWire(wire: String): HealthPlanStatus =
+            entries.firstOrNull { it.wire == wire } ?: Planned
+    }
+}
+
+data class HealthLogItem(
+    val id: String,
+    val kind: HealthEntryKind,
+    val title: String,
+    val detail: String? = null,
+    val value: Double? = null,
+    val unit: String? = null,
+    val date: java.time.LocalDate,
+    val time: java.time.LocalTime? = null,
+    val source: String = "chat",
+    val pending: Boolean = false,
+)
+
+data class HealthPlanEntry(
+    val id: String,
+    val kind: HealthEntryKind,
+    val title: String,
+    val detail: String? = null,
+    val date: java.time.LocalDate,
+    val time: java.time.LocalTime? = null,
+    val status: HealthPlanStatus = HealthPlanStatus.Planned,
+    val madeBy: String = "dreaming",
+    val scheduleItemId: String? = null,
+)
+
+data class HealthCheckinItem(
+    val id: String,
+    val kind: HealthEntryKind,
+    val title: String,
+    val body: String,
+    val sentAt: String,
+    val acked: Boolean = false,
+)
+
+/** Computed Health Connect summary; fields stay null unless real readings exist. */
+data class HealthStats(
+    val steps: Long? = null,
+    val sleepLabel: String? = null,
+    val heartRateLabel: String? = null,
+) {
+    val hasAny: Boolean get() = steps != null || sleepLabel != null || heartRateLabel != null
 }
 
 /**

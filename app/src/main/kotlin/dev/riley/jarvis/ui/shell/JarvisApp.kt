@@ -55,6 +55,9 @@ import dev.riley.jarvis.ui.settings.SettingsViewModel
 import dev.riley.jarvis.ui.schedule.AddScheduleContent
 import dev.riley.jarvis.ui.schedule.ScheduleScreen
 import dev.riley.jarvis.ui.schedule.ScheduleViewModel
+import dev.riley.jarvis.ui.health.HealthScreen
+import dev.riley.jarvis.ui.health.HealthViewModel
+import androidx.health.connect.client.PermissionController
 import dev.riley.jarvis.ui.tasks.TasksScreen
 import dev.riley.jarvis.ui.tasks.TasksViewModel
 import dev.riley.jarvis.ui.theme.JarvisMotion
@@ -70,6 +73,12 @@ enum class Overlay { None, Settings, AddToChat, AddSchedule }
 @Composable
 fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
     val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments) }
+    val healthChatVm = viewModel(key = "healthChat") {
+        ChatViewModel(graph.chat, graph.voice, graph.attachments, initialChannelId = Channel.HEALTH_ID)
+    }
+    val healthVm = viewModel {
+        HealthViewModel(graph.health, graph.healthConnect, graph::syncHealthConnect)
+    }
     val tasksVm = viewModel { TasksViewModel(graph.tasks) }
     val settingsVm = viewModel { SettingsViewModel(graph.settings) }
     val scheduleVm = viewModel { ScheduleViewModel(graph.schedule) }
@@ -153,12 +162,12 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                             onNew = { tab = Tab.Chat },
                         )
                         Tab.Schedule -> ScheduleTab(scheduleVm) { overlay = Overlay.AddSchedule }
-                        Tab.Health -> Box(
-                            Modifier.fillMaxSize().testTag("healthTabPlaceholder"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("Health", color = JarvisTheme.colors.textPrimary)
-                        }
+                        Tab.Health -> HealthTab(
+                            vm = healthVm,
+                            healthChatVm = healthChatVm,
+                            requiredHealthPermissions = graph.healthConnect?.requiredPermissions.orEmpty(),
+                            onAddToChat = { overlay = Overlay.AddToChat },
+                        )
                     }
                 }
                 BottomBar(
@@ -279,6 +288,37 @@ private fun ScheduleTab(vm: ScheduleViewModel, onAdd: () -> Unit) {
         onDelete = vm::delete,
         held = held,
         onUndo = vm::undo,
+    )
+}
+
+@Composable
+private fun HealthTab(
+    vm: HealthViewModel,
+    healthChatVm: ChatViewModel,
+    requiredHealthPermissions: Set<String>,
+    onAddToChat: () -> Unit,
+) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val askPermissions = rememberLauncherForActivityResult(
+        PermissionController.createRequestPermissionResultContract(),
+    ) { _ ->
+        vm.onPermissionsResult()
+    }
+    HealthScreen(
+        ui = ui,
+        onQuickMeal = { vm.quickMeal() },
+        onQuickSnack = { vm.quickSnack() },
+        onQuickWater = { vm.quickWater() },
+        onRefresh = vm::refresh,
+        onDismissNotice = vm::clearNotice,
+        onConnectHealthConnect = {
+            if (requiredHealthPermissions.isNotEmpty()) {
+                askPermissions.launch(requiredHealthPermissions)
+            }
+        },
+        chatContent = {
+            ChatTab(healthChatVm, channelName = null, onAdd = onAddToChat)
+        },
     )
 }
 

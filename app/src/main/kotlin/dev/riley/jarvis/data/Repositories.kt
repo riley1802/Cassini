@@ -21,8 +21,14 @@ interface ChatRepository {
     val loadingOlder: StateFlow<Boolean> get() = NeverLoading
     /** Fetches the page of messages before the oldest one shown, if there are any. */
     fun loadOlder() {}
+    /** Fetches older messages for a specific channel ([Channel.EVERYTHING_ID] or [Channel.HEALTH_ID]). */
+    fun loadOlder(channelId: Long) {
+        if (channelId == Channel.EVERYTHING_ID) loadOlder()
+    }
     /** Undoes a tool change listed under one of Cassini's replies. */
     fun undoChange(changeId: String) {}
+    /** Tracks which channel is active so voice turns target that channel too. */
+    fun setVoiceChannel(channelId: Long) {}
     /** Errors from chat actions (e.g. a failed Undo) to show briefly above the input box. */
     val errors: Flow<String> get() = emptyFlow()
 }
@@ -87,4 +93,21 @@ interface VoiceController {
     fun onOrb() { start() }
     /** The first tap was refused. The screen says how to allow the mic. */
     fun micRefused() {}
+}
+
+interface HealthRepository {
+    val date: StateFlow<java.time.LocalDate>
+    val plan: StateFlow<List<HealthPlanEntry>>
+    val logs: StateFlow<List<HealthLogItem>>
+    val synced: StateFlow<Boolean>
+    val notice: StateFlow<String?>
+    fun refresh(date: java.time.LocalDate? = null)
+    fun quickLog(
+        kind: HealthEntryKind,
+        title: String,
+        detail: String? = null,
+        value: Double? = null,
+        unit: String? = null,
+    )
+    fun clearNotice() {}
 }

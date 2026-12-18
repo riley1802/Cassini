@@ -102,6 +102,8 @@ switches. An answer with no text is sent as `chat.error`.
 | `schedule.delete` | `id` | delete an added item; automatic runs can't be deleted |
 | `tool.undo` | `id` (change id from `chat.reply`'s `changes`) | undo a change Cassini made while answering; restores the `before` state from `tool_changes` and broadcasts `tool.undone` |
 | `health.sync` | `records`: list of `{kind` (`steps`/`sleep`/`heart_rate`), `external_id`, `title`, optional `detail`, `value`, `unit`, `date`, `time`, `logged_at}` | idempotently import Health Connect readings from the phone (`source: health_connect`) |
+| `health.get` | optional `date` (`YYYY-MM-DD`, default today) | request a day's Health plan, logged items, and check-ins; answered with `health.day` |
+| `health.log.add` | `client_id`, `kind` (`meal`/`snack`/`water`/`med`/`note`), `title`, optional `detail`, `value`, `unit`, `date`, `time` | log a quick health button entry from the app; answered with `health.log.ack` and broadcasts `health.day` |
 | `ping` | optional `t` | answered with `pong` and the same `t` (also before sign-in) |
 
 `mode` is `auto`, `fast`, `smart` or `flint`. A new chat starts on `auto`.
@@ -141,6 +143,8 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `schedule.changed` | `item` | added on another device |
 | `schedule.deleted` | `id` | to every device |
 | `health.synced` | `count`, `entries` | confirms `health.sync` records were stored or updated idempotently |
+| `health.day` | `date`, `plan` (planned items), `logs` (logged items), `checkins` | today's (or requested date's) health plan, logged items, and check-ins |
+| `health.log.ack` | `client_id`, `entry` | confirms `health.log.add` was stored (`source: button`) |
 | `health.checkin` | `id`, `kind` (`meal`/`water`), `title`, `body`, `date`, `sent_at` | a spaced health check-in alert when food or water hasn't been logged for the configured gap and no non-health Schedule item is active |
 | `error` | `for`, `client_id`, `id` (when the message had one), `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take; `text` can be shown as is |
 

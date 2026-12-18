@@ -30,6 +30,7 @@ from . import health_checkins
 from . import health_plan
 from . import prompts
 from . import tools
+from . import tools_health
 from .auth import Auth, Challenge, Fail
 from .dreaming import Dreamer, default_minty_status_url
 from .flint import CHAT, Flint, FlintError
@@ -332,6 +333,10 @@ class Hub:
             await self.tool_undo(msg)
         elif kind == "health.sync":
             await self.health_sync(ws, msg)
+        elif kind == "health.get":
+            await self.health_get(ws, msg)
+        elif kind == "health.log.add":
+            await self.health_log_add(ws, msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
 
@@ -561,6 +566,97 @@ class Hub:
             row = await self.store.add_health_log(rkind, title, **kwargs)
             saved.append(db.health_log_json(row))
         await ws.send_json({"type": "health.synced", "count": len(saved), "entries": saved})
+
+    async def _health_day_payload(self, day):
+        plan_rows = await self.store.list_health_plan_items(day)
+        log_rows = await self.store.list_health_log(on_date=day)
+        ci_rows = await self.store.list_health_checkins(day)
+        return {
+            "type": "health.day",
+            "date": day.isoformat(),
+            "plan": [db.health_plan_json(r) for r in plan_rows],
+            "logs": [db.health_log_json(r) for r in log_rows],
+            "checkins": [
+                {
+                    "id": str(c["id"]),
+                    "kind": c["kind"],
+                    "title": c["title"],
+                    "body": c["body"],
+                    "sent_at": c["sent_at"].isoformat(),
+                    "acked": c["acked_at"] is not None,
+                }
+                for c in ci_rows
+            ],
+        }
+
+    async def health_get(self, ws, msg):
+        if msg.get("date") is not None:
+            try:
+                day = date.fromisoformat(msg["date"])
+            except (TypeError, ValueError):
+                raise BadRequest("date must be YYYY-MM-DD") from None
+        else:
+            day = self.now().astimezone(db.HEALTH_TZ).date()
+        await ws.send_json(await self._health_day_payload(day))
+
+    async def health_log_add(self, ws, msg):
+        """Logs a quick-tap button entry from the Health tab safely by client_id."""
+        client_id = _client_id(msg)
+        kind = msg.get("kind")
+        if kind not in tools_health.LOG_TOOL_KINDS:
+            raise BadRequest(f"kind must be one of {', '.join(tools_health.LOG_TOOL_KINDS)}")
+        title = _text(msg, "title", MAX_TITLE)
+        detail = _text(msg, "detail", MAX_NOTE, required=False)
+        val = msg.get("value")
+        if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float))):
+            raise BadRequest("value must be a number")
+        unit = _text(msg, "unit", 40, required=False)
+
+        now_utc = self.now()
+        now_local = now_utc.astimezone(db.HEALTH_TZ)
+        if msg.get("date") is not None:
+            try:
+                on_date = date.fromisoformat(msg["date"])
+            except (TypeError, ValueError):
+                raise BadRequest("date must be YYYY-MM-DD") from None
+        else:
+            on_date = now_local.date()
+
+        if msg.get("time") is not None:
+            try:
+                at_time = datetime.strptime(msg["time"], "%H:%M").time()
+            except (TypeError, ValueError):
+                raise BadRequest("time must be HH:MM, 24-hour") from None
+        elif on_date == now_local.date():
+            at_time = now_local.time().replace(tzinfo=None, microsecond=0)
+        else:
+            at_time = datetime.strptime("12:00", "%H:%M").time()
+
+        logged_at = now_utc if (msg.get("date") is None and msg.get("time") is None) else datetime.combine(
+            on_date, at_time, tzinfo=db.HEALTH_TZ
+        ).astimezone(timezone.utc)
+
+        row = await self.store.add_health_log(
+            kind,
+            title,
+            detail=detail,
+            value_num=val,
+            unit=unit,
+            logged_at=logged_at,
+            on_date=on_date,
+            at_time=at_time,
+            created_by="riley",
+            source="button",
+            external_id=f"client:{client_id}",
+        )
+        await ws.send_json({
+            "type": "health.log.ack",
+            "client_id": client_id,
+            "entry": db.health_log_json(row),
+        })
+        if kind == "meal":
+            await health_plan.trigger_day_replan(self, on_date)
+        await self.broadcast(await self._health_day_payload(on_date))
 
     async def chat_send(self, ws, msg, from_voice=False):
         text = msg.get("text")

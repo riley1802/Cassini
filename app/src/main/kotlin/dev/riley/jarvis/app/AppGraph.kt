@@ -10,6 +10,8 @@ import dev.riley.jarvis.data.FakeSettingsRepository
 import dev.riley.jarvis.data.FakeTaskRepository
 import dev.riley.jarvis.data.FakeVoiceController
 import dev.riley.jarvis.data.FakeWorkspaceRepository
+import dev.riley.jarvis.data.FakeHealthRepository
+import dev.riley.jarvis.data.HealthRepository
 import dev.riley.jarvis.data.ScheduleRepository
 import dev.riley.jarvis.data.SettingsRepository
 import dev.riley.jarvis.data.TaskRepository
@@ -22,6 +24,7 @@ import dev.riley.jarvis.data.voice.AndroidSayPlayer
 import dev.riley.jarvis.data.voice.HubVoiceController
 import dev.riley.jarvis.data.hub.HubScheduleRepository
 import dev.riley.jarvis.data.hub.HubTaskRepository
+import dev.riley.jarvis.data.hub.HubHealthRepository
 import dev.riley.jarvis.data.hub.PrefsChatIdStore
 import dev.riley.jarvis.alerts.AlertScheduler
 import dev.riley.jarvis.alerts.HealthCheckinAlerts
@@ -57,16 +60,18 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     val chat: ChatRepository = hubChat ?: FakeChatRepository(appScope)
     val tasks: TaskRepository = if (sampleData) FakeTaskRepository() else HubTaskRepository(hub, appScope)
     val schedule: ScheduleRepository = if (sampleData) FakeScheduleRepository() else HubScheduleRepository(hub, appScope)
+    val health: HealthRepository = if (sampleData) FakeHealthRepository() else HubHealthRepository(hub, appScope)
     val workspace: WorkspaceRepository = FakeWorkspaceRepository()
     val settings: SettingsRepository = FakeSettingsRepository()
     val voice: VoiceController = hubChat?.let { repo ->
         HubVoiceController(
             hub = hub,
             scope = appScope,
-            chatId = repo::currentChatId,
+            chatId = repo::currentVoiceChatId,
             mode = { repo.mode.value },
             mic = AndroidMic(),
             player = AndroidSayPlayer(context.applicationContext.cacheDir),
+            channel = repo::currentVoiceChannelWire,
         )
     } ?: FakeVoiceController(appScope)
     val attachments: AttachmentStore = LocalAttachmentStore(context.applicationContext)

@@ -44,6 +44,7 @@ import dev.riley.jarvis.ui.components.pressable
 import dev.riley.jarvis.ui.icons.JarvisIcons
 import dev.riley.jarvis.ui.theme.JarvisShapes
 import dev.riley.jarvis.ui.theme.JarvisTheme
+import dev.riley.jarvis.ui.theme.icons.HealthIcons
 import dev.riley.jarvis.ui.theme.metal
 import java.time.Duration
 
@@ -216,7 +217,7 @@ private fun ScheduleRow(item: ScheduledItem, use24: Boolean, modifier: Modifier 
         Icon(
             item.kind.icon,
             contentDescription = item.kind.label,
-            tint = c.link,
+            tint = if (item.kind == ScheduleKind.Health) c.health else c.link,
             modifier = Modifier.padding(top = 1.dp, end = 12.dp).size(20.dp),
         )
         Column(Modifier.weight(1f)) {
@@ -240,4 +241,5 @@ private val ScheduleKind.icon: ImageVector
         ScheduleKind.Session -> JarvisIcons.Bell
         ScheduleKind.DueDate -> JarvisIcons.Flag
         ScheduleKind.Reminder -> JarvisIcons.Clock
+        ScheduleKind.Health -> HealthIcons.HeartPulse
     }

@@ -150,15 +150,16 @@ class HubScheduleRepository(
             "automatic" -> ScheduleKind.AutomaticRun
             "session" -> ScheduleKind.Session
             "due" -> ScheduleKind.DueDate
+            "health" -> ScheduleKind.Health
             else -> ScheduleKind.Reminder
         }
 
-        /** The hub's name for a kind Riley can add; null for automatic runs, which only the desktop makes. */
+        /** The hub's name for a kind Riley can add; null for automatic runs and plan-owned health items. */
         fun wire(kind: ScheduleKind): String? = when (kind) {
             ScheduleKind.Reminder -> "reminder"
             ScheduleKind.DueDate -> "due"
             ScheduleKind.Session -> "session"
-            ScheduleKind.AutomaticRun -> null
+            ScheduleKind.AutomaticRun, ScheduleKind.Health -> null
         }
 
         /** Null for an item whose date or time can't be read, rather than a wrong day. */

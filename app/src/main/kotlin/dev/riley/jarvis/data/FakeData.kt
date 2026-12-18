@@ -171,3 +171,105 @@ class FakeScheduleRepository(today: java.time.LocalDate = java.time.LocalDate.no
         state.value = state.value.filterNot { it.id == id && it.kind != ScheduleKind.AutomaticRun }
     }
 }
+
+class FakeHealthRepository(
+    today: java.time.LocalDate = java.time.LocalDate.now(),
+) : HealthRepository {
+    private val _date = MutableStateFlow(today)
+    override val date: StateFlow<java.time.LocalDate> = _date.asStateFlow()
+
+    private val _plan = MutableStateFlow(
+        listOf(
+            HealthPlanEntry(
+                id = "hp-1",
+                kind = HealthEntryKind.Meal,
+                title = "Lunch",
+                detail = "Protein + complex carbs",
+                date = today,
+                time = java.time.LocalTime.of(12, 30),
+                status = HealthPlanStatus.Planned,
+                madeBy = "dreaming",
+                scheduleItemId = "hs-1",
+            ),
+            HealthPlanEntry(
+                id = "hp-2",
+                kind = HealthEntryKind.Water,
+                title = "Water",
+                detail = "16 oz bottle",
+                date = today,
+                time = java.time.LocalTime.of(15, 0),
+                status = HealthPlanStatus.Planned,
+                madeBy = "dreaming",
+                scheduleItemId = "hs-2",
+            ),
+            HealthPlanEntry(
+                id = "hp-3",
+                kind = HealthEntryKind.Meal,
+                title = "Dinner",
+                date = today,
+                time = java.time.LocalTime.of(18, 30),
+                status = HealthPlanStatus.Planned,
+                madeBy = "dreaming",
+                scheduleItemId = "hs-3",
+            ),
+        ),
+    )
+    override val plan: StateFlow<List<HealthPlanEntry>> = _plan.asStateFlow()
+
+    private val _logs = MutableStateFlow(
+        listOf(
+            HealthLogItem(
+                id = "hl-1",
+                kind = HealthEntryKind.Meal,
+                title = "Breakfast",
+                detail = "Eggs & oats",
+                date = today,
+                time = java.time.LocalTime.of(8, 15),
+                source = "button",
+            ),
+            HealthLogItem(
+                id = "hl-2",
+                kind = HealthEntryKind.Steps,
+                title = "4,820 steps",
+                value = 4820.0,
+                unit = "steps",
+                date = today,
+                source = "health_connect",
+            ),
+        ),
+    )
+    override val logs: StateFlow<List<HealthLogItem>> = _logs.asStateFlow()
+    override val synced: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
+    private val _notice = MutableStateFlow<String?>(null)
+    override val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    override fun refresh(date: java.time.LocalDate?) {
+        if (date != null) _date.value = date
+    }
+
+    override fun quickLog(
+        kind: HealthEntryKind,
+        title: String,
+        detail: String?,
+        value: Double?,
+        unit: String?,
+    ) {
+        val now = java.time.LocalTime.now().withSecond(0).withNano(0)
+        val entry = HealthLogItem(
+            id = "hl-${ids.incrementAndGet()}",
+            kind = kind,
+            title = title,
+            detail = detail,
+            value = value,
+            unit = unit,
+            date = _date.value,
+            time = now,
+            source = "button",
+        )
+        _logs.update { it + entry }
+    }
+
+    override fun clearNotice() {
+        _notice.value = null
+    }
+}

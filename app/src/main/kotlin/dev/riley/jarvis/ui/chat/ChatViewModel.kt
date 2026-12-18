@@ -31,8 +31,9 @@ class ChatViewModel(
     private val chat: ChatRepository,
     private val voice: VoiceController,
     private val store: AttachmentStore,
+    initialChannelId: Long = Channel.EVERYTHING_ID,
 ) : ViewModel() {
-    private val _channelId = MutableStateFlow(Channel.EVERYTHING_ID)
+    private val _channelId = MutableStateFlow(initialChannelId)
     /** The channel the chat screen shows and sends to. */
     val channelId: StateFlow<Long> = _channelId.asStateFlow()
 
@@ -82,7 +83,7 @@ class ChatViewModel(
     val loadingOlder: StateFlow<Boolean> get() = chat.loadingOlder
 
     /** Scrolled past the top of what is shown: fetch the page before it. */
-    fun loadOlder() = chat.loadOlder()
+    fun loadOlder() = chat.loadOlder(_channelId.value)
 
     fun undoChange(changeId: String) = chat.undoChange(changeId)
 
@@ -149,8 +150,14 @@ class ChatViewModel(
         }
     }
 
-    fun startVoice() = voice.start()
-    fun onOrb() = voice.onOrb()
+    fun startVoice() {
+        chat.setVoiceChannel(_channelId.value)
+        voice.start()
+    }
+    fun onOrb() {
+        chat.setVoiceChannel(_channelId.value)
+        voice.onOrb()
+    }
     fun micRefused() = voice.micRefused()
     fun endVoice() = voice.end()
     fun toggleMute() = voice.toggleMute()

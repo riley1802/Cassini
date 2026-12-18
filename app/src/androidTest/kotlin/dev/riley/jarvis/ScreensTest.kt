@@ -136,4 +136,13 @@ class ScreensTest {
         rule.onNodeWithTag("addTile:Photos").assertIsDisplayed()
         rule.onNodeWithTag("addTile:Files").assertIsDisplayed()
     }
+
+    @Test fun health_tabQuickLogsAndIsolatesChat() {
+        rule.onNodeWithTag("tabHealth").performClick()
+        rule.onNodeWithTag("healthScreen").assertIsDisplayed()
+        rule.onNodeWithTag("quickLogMeal").performClick()
+        rule.onNodeWithTag("quickLogWater").performClick()
+        rule.onNodeWithTag("healthStatsCard").assertIsDisplayed()
+        rule.onNodeWithTag("healthChatSection").assertIsDisplayed()
+    }
 }

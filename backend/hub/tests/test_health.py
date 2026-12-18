@@ -509,3 +509,46 @@ async def test_health_checkins_avoid_schedule_and_respect_gaps(stack):
         hub.s.health_water_gap_hours = None
         hub.now = lambda: datetime(2026, 12, 25, 22, 0, tzinfo=timezone.utc)
         assert await hub.health_checkins.tick() is None
+
+
+async def test_health_get_and_health_log_add_websocket_roundtrip(stack):
+    hub = stack.hub
+    store = hub.store
+    day = date(2026, 12, 26)
+    hub.now = lambda: datetime(2026, 12, 26, 18, 0, tzinfo=timezone.utc)  # 12:00 CST
+
+    await store.add_health_plan_item("meal", "Lunch", day, time(12, 0), made_by="dreaming")
+    await store.add_health_plan_item("meal", "Dinner", day, time(18, 0), made_by="dreaming")
+
+    async with signed_in(stack) as ws:
+        await ws.send(json.dumps({"type": "health.get", "date": day.isoformat()}))
+        day_ev = await until(ws, lambda e: e["type"] == "health.day")
+        assert day_ev[-1]["date"] == day.isoformat()
+        assert len(day_ev[-1]["plan"]) == 2
+        assert day_ev[-1]["logs"] == []
+
+        cid = str(uuid.uuid4())
+        await ws.send(json.dumps({
+            "type": "health.log.add",
+            "client_id": cid,
+            "kind": "meal",
+            "title": "Meal",
+            "date": day.isoformat(),
+            "time": "14:45",
+        }))
+        ack = await recv(ws)
+        assert ack["type"] == "health.log.ack" and ack["client_id"] == cid
+        assert ack["entry"]["source"] == "button"
+
+        # Resending same client_id does not create a duplicate row.
+        await ws.send(json.dumps({
+            "type": "health.log.add",
+            "client_id": cid,
+            "kind": "meal",
+            "title": "Meal",
+            "date": day.isoformat(),
+            "time": "14:45",
+        }))
+        events = await until(ws, lambda e: e["type"] == "health.day")
+        assert len(events[-1]["logs"]) == 1
+        assert events[-1]["logs"][0]["title"] == "Meal"

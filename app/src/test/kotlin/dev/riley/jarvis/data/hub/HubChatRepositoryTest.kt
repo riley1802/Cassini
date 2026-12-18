@@ -307,4 +307,42 @@ class HubChatRepositoryTest {
         assertFalse(repo.messages.value.single().changes[0].undone)
         assertTrue(repo.messages.value.single().changes[1].undone)
     }
+
+    @Test
+    fun healthAndEverythingChannelsStayIsolatedAndLoadHistorySeparately() = runTest(UnconfinedTestDispatcher()) {
+        val histRequests = mutableListOf<HubOut.ChatHistory>()
+        val repo = HubChatRepository(
+            frames = frames,
+            sendChat = { sent += it },
+            chatIds = ids,
+            scope = backgroundScope,
+            requestHistory = { histRequests += it; true },
+        )
+
+        repo.send(Channel.EVERYTHING_ID, "normal question")
+        frames.emit(HubIn.ChatAck(sent[0].clientId, "chat-e", "me-1", "flint", null, false, channel = "everything"))
+
+        repo.send(Channel.HEALTH_ID, "slept poorly")
+        assertEquals("health", sent[1].channel)
+        assertEquals(null, sent[1].chatId)
+        frames.emit(HubIn.ChatAck(sent[1].clientId, "chat-h", "mh-1", "flint", null, false, channel = "health"))
+        frames.emit(HubIn.ChatReply("chat-h", "mh-1", "rh-1", "flint", "Rest well tonight.", channel = "health"))
+
+        assertEquals(1, repo.messages.value.count { it.channelId == Channel.EVERYTHING_ID })
+        assertEquals(2, repo.messages.value.count { it.channelId == Channel.HEALTH_ID })
+        assertEquals("chat-e", repo.currentChatId(Channel.EVERYTHING_ID))
+        assertEquals("chat-h", repo.currentChatId(Channel.HEALTH_ID))
+
+        repo.loadOlder(Channel.HEALTH_ID)
+        assertEquals("health", histRequests.single().channel)
+        frames.emit(
+            HubIn.ChatHistory(
+                messages = listOf(HubIn.HistoryItem("old-h", "chat-h", "riley", "past health log")),
+                next = null,
+                channel = "health",
+            ),
+        )
+        assertTrue(repo.messages.value.any { it.channelId == Channel.HEALTH_ID && it.text == "past health log" })
+        assertFalse(repo.messages.value.any { it.channelId == Channel.EVERYTHING_ID && it.text == "past health log" })
+    }
 }

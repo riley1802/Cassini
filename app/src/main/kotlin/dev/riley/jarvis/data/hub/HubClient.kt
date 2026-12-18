@@ -181,6 +181,7 @@ class HubClient(
             is HubIn.ChatAck -> outbox.remove(frame.clientId)
             is HubIn.TaskAck -> outbox.remove(frame.clientId)
             is HubIn.ScheduleAck -> outbox.remove(frame.clientId)
+            is HubIn.HealthLogAck -> outbox.remove(frame.clientId)
             // A queued message the hub refused (an empty title, say) would be refused again on
             // every reconnect, so it leaves the outbox; whoever sent it shows the hub's words.
             is HubIn.Error -> if (frame.reason != "sign_in_first") frame.clientId?.let { outbox.remove(it) }
