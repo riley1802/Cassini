@@ -220,4 +220,26 @@ class HubChatRepositoryTest {
         advanceTimeBy(HubChatRepository.HISTORY_WAIT_MS + 1)
         assertFalse(repo.loadingOlder.value)
     }
+
+    @Test
+    fun searchingStageAndReplyDatesShowInStatusAndCaption() = runTest(UnconfinedTestDispatcher()) {
+        var clock = 1_000L
+        val repo = HubChatRepository(frames, { sent += it }, ids, backgroundScope, now = { clock })
+        repo.send(Channel.EVERYTHING_ID, "when did we pick Titanium?")
+        frames.emit(ack(sent.single()))
+
+        frames.emit(HubIn.FlintStage("m1", "searching", null))
+        val searching = repo.messages.value.last()
+        assertTrue(searching.pending)
+        assertEquals("Searching old messages", searching.text)
+        clock += 1_200
+        assertEquals("Searching old messages 1 s", ReplySteps.live(searching.steps, clock))
+
+        frames.emit(HubIn.ChatDelta("m1", "Dec 3."))
+        frames.emit(HubIn.ChatReply("chat-1", "m1", "r1", "flint", "Dec 3.", listOf("2026-12-08", "2026-12-03")))
+        val reply = repo.messages.value.last()
+        assertFalse(reply.pending)
+        assertEquals(listOf("2026-12-08", "2026-12-03"), reply.sourceDates)
+        assertEquals("from Dec 3 · Searching old messages 1 s", ReplySteps.caption(reply.steps, reply.sourceDates))
+    }
 }

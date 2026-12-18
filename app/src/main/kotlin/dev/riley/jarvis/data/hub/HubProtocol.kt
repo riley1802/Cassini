@@ -75,6 +75,7 @@ sealed interface HubIn {
         val messageId: String,
         val author: String,
         val text: String,
+        val dates: List<String> = emptyList(),
     ) : HubIn
     data class ChatError(val text: String, val clientId: String?, val messageId: String?) : HubIn
     /** One stored message from a [ChatHistory] page. [author] is the hub's: riley, flint, phone-fast... */
@@ -157,6 +158,7 @@ sealed interface HubIn {
                     messageId = o.optString("message_id"),
                     author = o.optString("author"),
                     text = o.optString("text"),
+                    dates = o.optJSONArray("dates").strings(),
                 )
                 "chat.history" -> ChatHistory(
                     messages = o.optJSONArray("messages").objects().map {
@@ -217,6 +219,11 @@ sealed interface HubIn {
 
         private fun JSONArray?.objects(): List<JSONObject> =
             if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+        private fun JSONArray?.strings(): List<String> =
+            if (this == null) emptyList() else (0 until length()).mapNotNull {
+                if (isNull(it)) null else optString(it).takeIf { s -> s.isNotEmpty() }
+            }
 
         /** A string field, or null when it is missing or JSON null (optString would give "null"). */
         private fun JSONObject.str(key: String): String? =

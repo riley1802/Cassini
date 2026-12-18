@@ -21,5 +21,24 @@ class ReplyStepsTest {
     @Test fun fastAnswerHasNoLine() {
         assertNull(ReplySteps.summary(listOf(ReplyStep("Thinking", 0, 300))))
         assertNull(ReplySteps.summary(listOf(ReplyStep("Thinking", 0))))
+        assertNull(ReplySteps.caption(listOf(ReplyStep("Thinking", 0, 300)), emptyList()))
+    }
+    @Test fun sourceTagFormatsSingleOrOldestDate() {
+        assertEquals("from Dec 3", ReplySteps.sourceTag(listOf("2026-12-03")))
+        assertEquals("from Dec 3", ReplySteps.sourceTag(listOf("2026-12-10", "2026-12-03", "2026-12-07")))
+        assertNull(ReplySteps.sourceTag(emptyList()))
+        assertNull(ReplySteps.sourceTag(listOf("not-a-date")))
+    }
+    @Test fun captionPutsSourceTagAtFront() {
+        val slow = listOf(ReplyStep("Searching old messages", 0, 1_100), ReplyStep("Thinking", 1_100, 3_900))
+        assertEquals(
+            "from Dec 3 · Searching old messages 1 s · Thinking 3 s",
+            ReplySteps.caption(slow, listOf("2026-12-08", "2026-12-03")),
+        )
+        assertEquals(
+            "from Dec 3",
+            ReplySteps.caption(listOf(ReplyStep("Searching old messages", 0, 120)), listOf("2026-12-03")),
+        )
+        assertEquals("Searching old messages 1 s · Thinking 3 s", ReplySteps.caption(slow, emptyList()))
     }
 }

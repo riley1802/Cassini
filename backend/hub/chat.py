@@ -26,7 +26,8 @@ from urllib.parse import urlsplit
 
 URL = "wss://nixos.taile9f484.ts.net:8443/v1/ws"
 LABELS = {"queued": "Queued", "starting": "Starting", "server_up": "Server up",
-          "loading": "Loading model", "ready": "Ready", "thinking": "Thinking", "writing": "Writing"}
+          "loading": "Loading model", "ready": "Ready", "thinking": "Thinking",
+          "searching": "Searching old messages", "writing": "Writing"}
 
 
 class WebSocket:

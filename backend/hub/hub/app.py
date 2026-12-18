@@ -38,6 +38,30 @@ SCHEDULE_DAYS = 7  # how far ahead schedule.list looks unless the app asks
 MAX_SCHEDULE_DAYS = 62
 HISTORY_PAGE = 30  # messages per chat.history page unless the app asks for another size
 HISTORY_MAX = 100
+CONTEXT_MESSAGES = 40  # recent messages sent to Minty per reply
+SEARCH_HISTORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_history",
+        "description": (
+            "Search older chat messages, tasks, and schedule items by keyword. "
+            "Use this when Riley asks about past conversations, tasks, or scheduled items "
+            "not shown in the recent messages."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords to search for."},
+                "kind": {
+                    "type": "string",
+                    "enum": ["messages", "tasks", "schedule"],
+                    "description": "Optional filter: only search messages, tasks, or schedule.",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
 
 
 class Settings:
@@ -479,7 +503,7 @@ class Hub:
                     self.clients.discard(other)
 
     async def ask_flint(self, chat_id, mid, model=None):
-        history = await self.store.history(chat_id, before=mid)
+        history = await self.store.history(chat_id, before=mid, limit=CONTEXT_MESSAGES)
         messages = [
             {"role": "user" if author == "riley" else "assistant", "content": text}
             for author, text in history
@@ -501,8 +525,27 @@ class Hub:
                     event["model"] = model
             await self.broadcast(event)
 
+        used_dates = set()
+
+        async def run_tool(name, args):
+            if name != "search_history":
+                return json.dumps({"error": f"unknown tool {name!r}"})
+            query = args.get("query")
+            if not isinstance(query, str) or not query.strip():
+                return json.dumps({"error": "query must be a non-empty string"})
+            kind = args.get("kind")
+            if kind is not None and kind not in db.SEARCH_KINDS:
+                return json.dumps({"error": f"kind must be one of {', '.join(db.SEARCH_KINDS)}"})
+            await emit("searching")
+            hits = await self.store.search(query, kind=kind, exclude_message_id=mid)
+            used_dates.update(h["date"] for h in hits if h.get("date"))
+            return json.dumps(hits)
+
         try:
-            answer = await self.flint.ask(messages, emit, priority=CHAT, model=model)
+            answer = await self.flint.ask(
+                messages, emit, priority=CHAT, model=model,
+                tools=[SEARCH_HISTORY_TOOL], run_tool=run_tool,
+            )
         except FlintError as e:
             if speech:
                 speech.hush()
@@ -516,6 +559,8 @@ class Hub:
                  "message_id": str(rid), "author": "flint", "text": answer}
         if model:
             reply["model"] = model
+        if used_dates:
+            reply["dates"] = sorted(used_dates)
         await self.broadcast(reply)
 
     async def phone_reply(self, msg):

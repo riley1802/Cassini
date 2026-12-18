@@ -232,8 +232,8 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
             else MarkdownText(message.text, color = textColor, modifier = textModifier)
         }
         if (!mine && !message.pending) {
-            // Answered: how long each stage took, faded, under the answer.
-            ReplySteps.summary(message.steps)?.let {
+            // Answered: source date tag (if any) and how long each stage took, faded, under the answer.
+            ReplySteps.caption(message.steps, message.sourceDates)?.let {
                 Text(
                     it,
                     style = JarvisTheme.type.caption,
