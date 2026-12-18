@@ -225,15 +225,34 @@ class HubChatRepository(
                 }
             }
             is HubIn.ChatReply -> {
-                shownIds += frame.messageId
-                val channel = channelOf[frame.replyTo] ?: return
-                upsertReply(frame.replyTo, channel) {
-                    it.copy(
-                        text = frame.text,
-                        pending = false,
-                        steps = closeSteps(it.steps, now()),
-                        sourceDates = frame.dates,
-                        changes = frame.changes.map { c -> ToolChange(c.id, c.kind, c.summary, c.undone) },
+                val isNew = shownIds.add(frame.messageId)
+                if (chatId == null && frame.chatId.isNotEmpty()) {
+                    chatId = frame.chatId
+                    chatIds.save(frame.chatId)
+                }
+                val replyTo = frame.replyTo
+                val targetChannel = if (replyTo != null) channelOf[replyTo] else null
+                val mappedChanges = frame.changes.map { c -> ToolChange(c.id, c.kind, c.summary, c.undone) }
+                if (replyTo != null && targetChannel != null) {
+                    upsertReply(replyTo, targetChannel) {
+                        it.copy(
+                            text = frame.text,
+                            pending = false,
+                            steps = closeSteps(it.steps, now()),
+                            sourceDates = frame.dates,
+                            changes = mappedChanges,
+                        )
+                    }
+                } else if (isNew) {
+                    add(
+                        ChatMessage(
+                            id = ids.incrementAndGet(),
+                            channelId = channel,
+                            author = Author.Jarvis,
+                            text = frame.text,
+                            sourceDates = frame.dates,
+                            changes = mappedChanges,
+                        ),
                     )
                 }
             }

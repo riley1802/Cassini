@@ -67,4 +67,47 @@ class ChatToolUndoTest {
         rule.onNodeWithTag("toolChangeUndone:ch-2").assertIsDisplayed().assertTextEquals("Undone")
         rule.onNodeWithTag("undoChange:ch-2").assertDoesNotExist()
     }
+
+    @Test fun morningDreamSummaryShowsEachChangeWithUndoPerLine() {
+        val undoneCalls = mutableListOf<String>()
+        rule.setContent {
+            JarvisTheme {
+                ChatScreen(
+                    messages = listOf(
+                        ChatMessage(
+                            id = 2L,
+                            channelId = Channel.EVERYTHING_ID,
+                            author = Author.Jarvis,
+                            text = "Good morning, Sir. Here's what I updated while dreaming:\n- Updated user.md: tea\n- Updated opinions.md: rust",
+                            changes = listOf(
+                                ToolChange("d1", "file.edit", "Updated user.md: tea", undone = false),
+                                ToolChange("d2", "file.edit", "Updated opinions.md: rust", undone = false),
+                            ),
+                        ),
+                    ),
+                    draft = "",
+                    voice = VoiceState(),
+                    channelName = null,
+                    pending = emptyList(),
+                    importing = 0,
+                    error = null,
+                    onRemoveAttachment = {},
+                    onDismissError = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onAdd = {},
+                    onStartVoice = {},
+                    onToggleMute = {},
+                    onEndVoice = {},
+                    onUndoChange = { undoneCalls += it },
+                )
+            }
+        }
+
+        rule.onNodeWithTag("toolChangeLine:d1").assertIsDisplayed().assertTextEquals("Updated user.md: tea")
+        rule.onNodeWithTag("toolChangeLine:d2").assertIsDisplayed().assertTextEquals("Updated opinions.md: rust")
+        rule.onNodeWithTag("undoChange:d1").performClick()
+        rule.onNodeWithTag("undoChange:d2").performClick()
+        assertEquals(listOf("d1", "d2"), undoneCalls)
+    }
 }

@@ -277,4 +277,34 @@ class HubChatRepositoryTest {
         assertTrue(done.undone)
         assertFalse(done.undoPending)
     }
+
+    @Test
+    fun morningDreamSummaryLandsAsFirstMessageWithPerLineUndo() = runTest(UnconfinedTestDispatcher()) {
+        val out = mutableListOf<HubOut>()
+        val repo = HubChatRepository(frames, { sent += it }, ids, backgroundScope, sendOut = { out += it; true })
+
+        frames.emit(
+            HubIn.ChatReply(
+                chatId = "chat-dream",
+                replyTo = null,
+                messageId = "msg-dream",
+                author = "dreaming",
+                text = "Good morning, Sir. Here's what I updated while dreaming:\n- Updated user.md: tea\n- Updated opinions.md (add): rust",
+                changes = listOf(
+                    HubToolChange("d1", "file.edit", "Updated user.md: tea", false),
+                    HubToolChange("d2", "file.edit", "Updated opinions.md (add): rust", false),
+                ),
+            ),
+        )
+        assertEquals("chat-dream", ids.id)
+        val first = repo.messages.value.single()
+        assertEquals(Author.Jarvis, first.author)
+        assertEquals(2, first.changes.size)
+
+        repo.undoChange("d2")
+        assertEquals(HubOut.ToolUndo("d2"), out.single())
+        frames.emit(HubIn.ToolUndone("d2", "file.edit", "Updated opinions.md (add): rust"))
+        assertFalse(repo.messages.value.single().changes[0].undone)
+        assertTrue(repo.messages.value.single().changes[1].undone)
+    }
 }

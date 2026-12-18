@@ -29,6 +29,7 @@ from . import db
 from . import prompts
 from . import tools
 from .auth import Auth, Challenge, Fail
+from .dreaming import Dreamer, default_minty_status_url
 from .flint import CHAT, Flint, FlintError
 from .schedule import Timers, parse_config
 from .voice import Voice
@@ -82,6 +83,13 @@ class Settings:
         self.crawl4ai_url = env.get("JARVIS_CRAWL4AI_URL", "http://127.0.0.1:11235").rstrip("/")
         crawl_key_file = env.get("JARVIS_CRAWL4AI_KEY_FILE")
         self.crawl4ai_key = _read_token_file(crawl_key_file) if crawl_key_file else None
+        # Nightly dreaming (job 4): runs around 4 AM America/Chicago with Qwen3.6.
+        self.dream_model = env.get("JARVIS_DREAM_MODEL") or self.mode_models.get("auto") or self.mode_models.get("fast")
+        self.dream_hour = int(env.get("JARVIS_DREAM_HOUR", "4"))
+        self.dream_watch_every = float(env.get("JARVIS_DREAM_WATCH_EVERY", "60"))
+        self.minty_status_url = env.get("JARVIS_MINTY_STATUS_URL", default_minty_status_url(self.flint_url)).rstrip("/")
+        dt = env.get("JARVIS_DREAM_TIMEOUT")
+        self.dream_timeout = float(dt) if dt else None
 
 
 class Conn:
@@ -109,6 +117,8 @@ class Hub:
         self.now = lambda: datetime.now(timezone.utc)
         self._undo_lock = asyncio.Lock()
         self.system_prompt = prompts.load_system_prompt()
+        self.is_gaming = None
+        self.dreamer = Dreamer(self)
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
@@ -131,6 +141,8 @@ class Hub:
         # Flint is (at most a few seconds at boot when Minty is off).
         self.flint.state = await self.flint.probe()
         self._spawn(self.flint.watch(self.s.flint_watch_every))
+        if self.s.dream_watch_every > 0:
+            self._spawn(self.dreamer.watch())
         self.started = time.time()
 
     async def shutdown(self):
@@ -233,6 +245,7 @@ class Hub:
                                  "resume_token": token})
         if self.s.warm_on_sign_in and self.s.mode_models.get("auto"):
             self._spawn(self.flint.warm(self.s.mode_models["auto"]))
+        await self.dreamer.deliver_pending_summary()
 
     async def passkey_add(self, conn, msg):
         kind = msg.get("type")

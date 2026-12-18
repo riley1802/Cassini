@@ -212,5 +212,13 @@ class HubProtocolTest {
         val out = JSONObject(HubOut.ToolUndo("ch1").encode())
         assertEquals("tool.undo", out.getString("type"))
         assertEquals("ch1", out.getString("id"))
+
+        val morning = HubIn.parse(
+            """{"type":"chat.reply","chat_id":"c","reply_to":null,"message_id":"m-dream","author":"dreaming",
+                "text":"Good morning, Sir.","changes":[{"id":"d1","kind":"file.edit","summary":"Updated user.md: tea","undone":false}]}""",
+        ) as HubIn.ChatReply
+        assertNull(morning.replyTo)
+        assertEquals("dreaming", morning.author)
+        assertEquals("d1", morning.changes.single().id)
     }
 }

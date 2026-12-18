@@ -126,7 +126,7 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `chat.message` | as `chat.ack` plus `text` | another device sent a message |
 | `flint.stage` | `message_id`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |
 | `chat.delta` | `message_id`, `text` | the next piece of Flint's answer |
-| `chat.reply` | `chat_id`, `reply_to`, `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any), optional `changes` (list of `{id, kind, summary, undone}` for tool mutations made while answering) | a finished answer, to every connected device |
+| `chat.reply` | `chat_id`, `reply_to` (null for hub-initiated messages such as the morning dreaming summary), `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`/`dreaming`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any), optional `changes` (list of `{id, kind, summary, undone}` for tool mutations made while answering or dreaming) | a finished answer or hub-initiated summary, to every connected device |
 | `tool.undone` | `id`, `kind`, `summary` | a change from `chat.reply`'s `changes` was undone, to every connected device |
 | `chat.mode` | `chat_id`, `mode` | a chat's switch changed |
 | `flint.state` | `state` | Flint's state changed |
