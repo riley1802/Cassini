@@ -26,6 +26,7 @@ import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from . import db
+from . import prompts
 from . import tools
 from .auth import Auth, Challenge, Fail
 from .flint import CHAT, Flint, FlintError
@@ -107,6 +108,7 @@ class Hub:
         self.voice = Voice(self)
         self.now = lambda: datetime.now(timezone.utc)
         self._undo_lock = asyncio.Lock()
+        self.system_prompt = prompts.load_system_prompt()
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.

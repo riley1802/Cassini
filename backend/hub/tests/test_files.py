@@ -1,6 +1,13 @@
 """Tests for Cassini files, prompts, opinions, editing, seeding, and forgetting (job 3)."""
 
-from hub import db
+from hub import db, prompts
+
+
+async def test_hub_loads_approved_system_prompt(stack):
+    expected = prompts.PROMPTS_DIR.joinpath("system.md").read_text(encoding="utf-8").strip()
+    assert stack.hub.system_prompt == expected
+    assert "You are Cassini, a personal assistant running on Sir's own machines." in stack.hub.system_prompt
+    assert "Never share what you know about Sir with anyone else." in stack.hub.system_prompt
 
 
 async def test_cassini_files_keep_full_version_history(dsn):
