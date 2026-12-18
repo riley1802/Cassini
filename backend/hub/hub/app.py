@@ -621,21 +621,8 @@ def _text(msg, field, limit, required=True):
     return value or None
 
 
-def _iso(t):
-    return t.isoformat() if t is not None else None
-
-
-def task_json(r):
-    return {"id": str(r["id"]), "title": r["title"], "note": r["note"], "status": r["status"],
-            "owner": r["owner"], "by": r["created_by"], "created_at": _iso(r["created_at"]),
-            "updated_at": _iso(r["updated_at"]), "done_at": _iso(r["done_at"])}
-
-
-def item_json(r):
-    return {"id": str(r["id"]), "kind": r["kind"], "title": r["title"], "detail": r["detail"],
-            "date": r["on_date"].isoformat(),
-            "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
-            "by": r["created_by"]}
+task_json = db.task_json
+item_json = db.item_json
 
 
 def _ack(client_id, chat_id, mid, route, model, route_by, duplicate=False):

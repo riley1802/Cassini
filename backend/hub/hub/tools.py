@@ -128,7 +128,14 @@ list_tools = REGISTRY.list
 schemas = REGISTRY.schemas
 run = REGISTRY.run
 
-from . import tools_history, tools_time  # noqa: E402
+from . import tools_history, tools_time, tools_work  # noqa: E402
 
 register(tools_history.SEARCH_HISTORY)
 register(tools_time.CURRENT_TIME)
+register(tools_work.LIST_TASKS)
+register(tools_work.ADD_TASK)
+register(tools_work.UPDATE_TASK)
+register(tools_work.FINISH_TASK)
+register(tools_work.LIST_SCHEDULE)
+register(tools_work.ADD_SCHEDULE_ITEM)
+register(tools_work.MOVE_SCHEDULE_ITEM)
