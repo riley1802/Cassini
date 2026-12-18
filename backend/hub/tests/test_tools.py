@@ -45,7 +45,7 @@ async def test_flint_calls_search_history_once_then_answers(poly_stack):
     chat_reqs = [r for r in poly_stack.flint.requests if r.get("max_tokens") != 1]
     assert len(chat_reqs) == 2
     first_req, second_req = chat_reqs
-    assert [t["function"]["name"] for t in first_req["tools"]] == ["search_history"]
+    assert "search_history" in [t["function"]["name"] for t in first_req["tools"]]
 
     tool_msg = second_req["messages"][-1]
     assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_search_1"

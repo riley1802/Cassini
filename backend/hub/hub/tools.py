@@ -128,6 +128,7 @@ list_tools = REGISTRY.list
 schemas = REGISTRY.schemas
 run = REGISTRY.run
 
-from . import tools_history  # noqa: E402
+from . import tools_history, tools_time  # noqa: E402
 
 register(tools_history.SEARCH_HISTORY)
+register(tools_time.CURRENT_TIME)
