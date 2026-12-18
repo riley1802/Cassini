@@ -145,4 +145,13 @@ class ScreensTest {
         rule.onNodeWithTag("healthStatsCard").assertIsDisplayed()
         rule.onNodeWithTag("healthChatSection").assertIsDisplayed()
     }
+
+    @Test fun health_medButtonOpensTheMedSheetAndLogsANewMed() {
+        rule.onNodeWithTag("tabHealth").performClick()
+        rule.onNodeWithTag("quickLogMed").performClick()
+        rule.onNodeWithTag("medSheetContent").assertIsDisplayed()
+        rule.onNodeWithTag("medField").performTextInput("test med")
+        rule.onNodeWithTag("medLog").performClick()
+        rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("medSheetContent")).fetchSemanticsNodes().isEmpty() }
+    }
 }

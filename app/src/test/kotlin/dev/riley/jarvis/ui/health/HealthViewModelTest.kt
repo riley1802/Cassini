@@ -5,6 +5,7 @@ import dev.riley.jarvis.data.HealthEntryKind
 import dev.riley.jarvis.data.HealthLogItem
 import dev.riley.jarvis.data.HealthPlanEntry
 import dev.riley.jarvis.data.HealthPlanStatus
+import dev.riley.jarvis.data.RecentMedsStore
 import dev.riley.jarvis.data.health.HealthConnectAvailability
 import dev.riley.jarvis.data.health.HealthConnectReader
 import dev.riley.jarvis.data.health.HealthSyncRecord
@@ -90,5 +91,37 @@ class HealthViewModelTest {
         vm.quickWater()
         assertEquals(beforeLogs + 1, repo.logs.value.size)
         assertEquals(HealthEntryKind.Water, repo.logs.value.last().kind)
+    }
+
+    @Test
+    fun logMedLogsItRemembersItAndOffersItAgainNewestFirst() = runTest(dispatcher) {
+        val repo = FakeHealthRepository(day)
+        val saved = mutableListOf<List<String>>()
+        val store = object : RecentMedsStore {
+            override fun load() = listOf("vitamin d")
+            override fun save(meds: List<String>) { saved += meds }
+        }
+        val vm = HealthViewModel(repo = repo, recentStore = store)
+        assertEquals(listOf("vitamin d"), vm.recentMeds.value)
+
+        vm.logMed("  2 ibuprofen ")
+        val last = repo.logs.value.last()
+        assertEquals(HealthEntryKind.Med, last.kind)
+        assertEquals("2 ibuprofen", last.title)
+        assertEquals(listOf("2 ibuprofen", "vitamin d"), vm.recentMeds.value)
+        assertEquals(listOf("2 ibuprofen", "vitamin d"), saved.last())
+
+        // Logging an old one again moves it to the front without a second copy.
+        vm.logMed("Vitamin D")
+        assertEquals(listOf("Vitamin D", "2 ibuprofen"), vm.recentMeds.value)
+    }
+
+    @Test
+    fun logMedIgnoresABlankName() = runTest(dispatcher) {
+        val repo = FakeHealthRepository(day)
+        val before = repo.logs.value.size
+        val vm = HealthViewModel(repo = repo)
+        vm.logMed("   ")
+        assertEquals(before, repo.logs.value.size)
     }
 }
