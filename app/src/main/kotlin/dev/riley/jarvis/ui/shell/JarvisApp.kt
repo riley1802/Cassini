@@ -153,6 +153,12 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                             onNew = { tab = Tab.Chat },
                         )
                         Tab.Schedule -> ScheduleTab(scheduleVm) { overlay = Overlay.AddSchedule }
+                        Tab.Health -> Box(
+                            Modifier.fillMaxSize().testTag("healthTabPlaceholder"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Health", color = JarvisTheme.colors.textPrimary)
+                        }
                     }
                 }
                 BottomBar(

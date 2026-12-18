@@ -468,3 +468,44 @@ async def test_day_replan_rules_and_minty_skip(poly_stack, caplog):
     dinner_after = await store.get_health_plan_item(dinner["id"])
     assert dinner_after["made_by"] == "rules"
     assert dinner_after["at_time"] == time(18, 30)
+
+
+async def test_health_checkins_avoid_schedule_and_respect_gaps(stack):
+    hub = stack.hub
+    store = hub.store
+    day = date(2026, 12, 25)
+    hub.s.health_meal_gap_hours = 4.0
+    hub.s.health_water_gap_hours = 2.0
+
+    # Breakfast at 08:30 CST (14:30 UTC), water at 09:00 CST (15:00 UTC).
+    await store.add_health_log("meal", "Breakfast", on_date=day, at_time=time(8, 30), source="button")
+    await store.add_health_log("water", "Water", on_date=day, at_time=time(9, 0), source="button")
+    # Busy non-health meeting 11:00..11:45 CST.
+    await store.add_schedule_item("session", "Design review", day, time(11, 0))
+
+    async with signed_in(stack) as ws:
+        # 11:15 CST (17:15 UTC): water gap (2.25h) has passed, but meeting blocks check-in!
+        hub.now = lambda: datetime(2026, 12, 25, 17, 15, tzinfo=timezone.utc)
+        assert await hub.health_checkins.tick() is None
+
+        # 11:50 CST (17:50 UTC): meeting ended -> emits water check-in!
+        hub.now = lambda: datetime(2026, 12, 25, 17, 50, tzinfo=timezone.utc)
+        ev1 = await hub.health_checkins.tick()
+        assert ev1 is not None and ev1["kind"] == "water"
+        msg = await until(ws, lambda e: e["type"] == "health.checkin")
+        assert msg[-1]["kind"] == "water"
+
+        # 12:15 CST: within 1h minimum spacing -> rate-limited.
+        hub.now = lambda: datetime(2026, 12, 25, 18, 15, tzinfo=timezone.utc)
+        assert await hub.health_checkins.tick() is None
+
+        # 13:00 CST (19:00 UTC): 4.5h after breakfast and >1h after water check-in -> meal check-in!
+        hub.now = lambda: datetime(2026, 12, 25, 19, 0, tzinfo=timezone.utc)
+        ev2 = await hub.health_checkins.tick()
+        assert ev2 is not None and ev2["kind"] == "meal"
+
+        # Reset gaps to None (default open choice) -> silent again.
+        hub.s.health_meal_gap_hours = None
+        hub.s.health_water_gap_hours = None
+        hub.now = lambda: datetime(2026, 12, 25, 22, 0, tzinfo=timezone.utc)
+        assert await hub.health_checkins.tick() is None

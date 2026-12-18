@@ -141,6 +141,7 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `schedule.changed` | `item` | added on another device |
 | `schedule.deleted` | `id` | to every device |
 | `health.synced` | `count`, `entries` | confirms `health.sync` records were stored or updated idempotently |
+| `health.checkin` | `id`, `kind` (`meal`/`water`), `title`, `body`, `date`, `sent_at` | a spaced health check-in alert when food or water hasn't been logged for the configured gap and no non-health Schedule item is active |
 | `error` | `for`, `client_id`, `id` (when the message had one), `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take; `text` can be shown as is |
 
 ## Flint's stages

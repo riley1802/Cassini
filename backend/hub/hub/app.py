@@ -26,6 +26,7 @@ import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from . import db
+from . import health_checkins
 from . import health_plan
 from . import prompts
 from . import tools
@@ -91,6 +92,12 @@ class Settings:
         self.minty_status_url = env.get("JARVIS_MINTY_STATUS_URL", default_minty_status_url(self.flint_url)).rstrip("/")
         dt = env.get("JARVIS_DREAM_TIMEOUT")
         self.dream_timeout = float(dt) if dt else None
+        # Health check-ins (job 8 step 8): unset by default until Riley chooses gap lengths.
+        meal_gap = env.get("JARVIS_HEALTH_MEAL_GAP_HOURS")
+        water_gap = env.get("JARVIS_HEALTH_WATER_GAP_HOURS")
+        self.health_meal_gap_hours = float(meal_gap) if meal_gap else None
+        self.health_water_gap_hours = float(water_gap) if water_gap else None
+        self.health_checkin_watch_every = float(env.get("JARVIS_HEALTH_CHECKIN_WATCH_EVERY", "300"))
 
 
 class Conn:
@@ -120,6 +127,7 @@ class Hub:
         self.system_prompt = prompts.load_system_prompt()
         self.is_gaming = None
         self.dreamer = Dreamer(self)
+        self.health_checkins = health_checkins.CheckinWatcher(self)
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
@@ -144,6 +152,10 @@ class Hub:
         self._spawn(self.flint.watch(self.s.flint_watch_every))
         if self.s.dream_watch_every > 0:
             self._spawn(self.dreamer.watch())
+        if self.s.health_checkin_watch_every > 0 and (
+            self.s.health_meal_gap_hours is not None or self.s.health_water_gap_hours is not None
+        ):
+            self._spawn(self.health_checkins.watch())
         self.started = time.time()
 
     async def shutdown(self):

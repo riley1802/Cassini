@@ -111,6 +111,14 @@ sealed interface HubIn {
     data class ScheduleChanged(val item: HubScheduleItem) : HubIn
     data class ScheduleDeleted(val id: String) : HubIn
     data class HealthSynced(val count: Int) : HubIn
+    data class HealthCheckin(
+        val id: String,
+        val kind: String,
+        val title: String,
+        val body: String,
+        val date: String,
+        val sentAt: String,
+    ) : HubIn
     data class Pong(val t: Long?) : HubIn
     data class VoicePartial(val clientId: String, val text: String) : HubIn
     data class VoiceFinal(val clientId: String, val text: String) : HubIn
@@ -194,6 +202,14 @@ sealed interface HubIn {
                 "schedule.changed" -> item(o.optJSONObject("item"))?.let(::ScheduleChanged) ?: Unknown(type)
                 "schedule.deleted" -> ScheduleDeleted(o.optString("id"))
                 "health.synced" -> HealthSynced(o.optInt("count"))
+                "health.checkin" -> HealthCheckin(
+                    id = o.optString("id"),
+                    kind = o.optString("kind"),
+                    title = o.optString("title"),
+                    body = o.optString("body"),
+                    date = o.optString("date"),
+                    sentAt = o.optString("sent_at"),
+                )
                 "pong" -> Pong(if (o.has("t") && !o.isNull("t")) o.optLong("t") else null)
                 "voice.partial" -> VoicePartial(o.optString("client_id"), o.optString("text"))
                 "voice.final" -> VoiceFinal(o.optString("client_id"), o.optString("text"))

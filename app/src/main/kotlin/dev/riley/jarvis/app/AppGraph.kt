@@ -24,7 +24,13 @@ import dev.riley.jarvis.data.hub.HubScheduleRepository
 import dev.riley.jarvis.data.hub.HubTaskRepository
 import dev.riley.jarvis.data.hub.PrefsChatIdStore
 import dev.riley.jarvis.alerts.AlertScheduler
+import dev.riley.jarvis.alerts.HealthCheckinAlerts
 import dev.riley.jarvis.alerts.planAlerts
+import dev.riley.jarvis.data.health.AndroidHealthConnectReader
+import dev.riley.jarvis.data.health.HealthConnectReader
+import dev.riley.jarvis.data.health.HealthConnectSyncer
+import dev.riley.jarvis.data.hub.HubAuth
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,6 +73,12 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
 
     /** The phone's own Schedule alerts; none in the on-device UI tests. */
     private val alerts: AlertScheduler? = if (sampleData) null else AlertScheduler(context.applicationContext)
+    val healthConnect: HealthConnectReader? = if (sampleData) null else AndroidHealthConnectReader(context.applicationContext)
+    private val healthSyncer: HealthConnectSyncer? = healthConnect?.let { reader ->
+        HealthConnectSyncer(reader, hub::send)
+    }
+
+    suspend fun syncHealthConnect(): Int = healthSyncer?.syncIfPermitted() ?: 0
 
     init {
         // Each time the Schedule changes, the alarms follow it: new items get theirs, deleted
@@ -76,6 +88,16 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
                 combine(schedule.items, schedule.synced) { items, synced -> if (synced) items else null }
                     .conflate()
                     .collect { items -> if (items != null) scheduler.apply(planAlerts(items, LocalDateTime.now())) }
+            }
+        }
+        if (!sampleData) {
+            HealthCheckinAlerts.observeHub(hub, context.applicationContext, appScope)
+            healthSyncer?.let { syncer ->
+                appScope.launch {
+                    hub.auth.filterIsInstance<HubAuth.SignedIn>().collect {
+                        syncer.syncIfPermitted()
+                    }
+                }
             }
         }
     }
