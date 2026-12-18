@@ -1,0 +1,133 @@
+"""Central tool registry for Cassini's Minty models.
+
+Each job's tools live in their own module and register here with one line each
+so concurrent work stays clean and merges without conflicts.
+"""
+
+from dataclasses import dataclass, field
+import json
+
+VALID_JSON_TYPES = {"string", "integer", "number", "boolean", "array", "object"}
+
+
+class ToolError(Exception):
+    """A tool input or execution problem that goes back to the model as JSON."""
+
+
+@dataclass
+class ToolContext:
+    """State and helpers passed to a tool during one model turn."""
+
+    hub: object
+    store: object
+    chat_id: object = None
+    message_id: object = None
+    emit: object = None
+    actor: str = "flint"
+    used_dates: set = field(default_factory=set)
+    changes: list = field(default_factory=list)
+    prompts: list = field(default_factory=list)
+
+    def now(self):
+        return self.hub.now() if self.hub is not None else None
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    parameters: dict
+    mutates: bool
+    fn: object
+
+    def schema(self):
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+def validate_tool(tool):
+    """Checks that a tool definition has a valid name, flag, callable, and OpenAI JSON schema."""
+    if not isinstance(tool.name, str) or not tool.name.strip():
+        raise ValueError("tool name must be a non-empty string")
+    if not isinstance(tool.description, str) or not tool.description.strip():
+        raise ValueError(f"{tool.name}: description must be a non-empty string")
+    if not isinstance(tool.mutates, bool):
+        raise ValueError(f"{tool.name}: mutates must be a bool")
+    if not callable(tool.fn):
+        raise ValueError(f"{tool.name}: fn must be callable")
+    params = tool.parameters
+    if not isinstance(params, dict) or params.get("type") != "object":
+        raise ValueError(f"{tool.name}: parameters must be a JSON object schema")
+    props = params.get("properties")
+    if not isinstance(props, dict):
+        raise ValueError(f"{tool.name}: parameters.properties must be a dict")
+    for pname, spec in props.items():
+        if not isinstance(spec, dict) or spec.get("type") not in VALID_JSON_TYPES:
+            raise ValueError(f"{tool.name}: property {pname!r} has invalid type {spec!r}")
+    required = params.get("required", [])
+    if not isinstance(required, list) or any(r not in props for r in required):
+        raise ValueError(f"{tool.name}: required keys must exist in properties")
+
+
+class ToolRegistry:
+    def __init__(self):
+        self._tools = {}
+        self._undo = {}
+
+    def register(self, tool):
+        validate_tool(tool)
+        if tool.name in self._tools:
+            raise ValueError(f"duplicate tool {tool.name!r}")
+        self._tools[tool.name] = tool
+        return tool
+
+    def register_undo(self, kind, fn):
+        if kind in self._undo:
+            raise ValueError(f"duplicate undo handler {kind!r}")
+        self._undo[kind] = fn
+        return fn
+
+    def get(self, name):
+        return self._tools.get(name)
+
+    def get_undo(self, kind):
+        return self._undo.get(kind)
+
+    def list(self):
+        return list(self._tools.values())
+
+    def schemas(self, names=None):
+        if names is None:
+            return [t.schema() for t in self._tools.values()]
+        wanted = set(names)
+        return [t.schema() for t in self._tools.values() if t.name in wanted]
+
+    async def run(self, name, args, ctx):
+        tool = self._tools.get(name)
+        if tool is None:
+            return json.dumps({"error": f"unknown tool {name!r}"})
+        if not isinstance(args, dict):
+            return json.dumps({"error": "arguments must be a JSON object"})
+        try:
+            result = await tool.fn(ctx, args)
+        except ToolError as e:
+            return json.dumps({"error": str(e)})
+        return result if isinstance(result, str) else json.dumps(result)
+
+
+REGISTRY = ToolRegistry()
+register = REGISTRY.register
+register_undo = REGISTRY.register_undo
+list_tools = REGISTRY.list
+schemas = REGISTRY.schemas
+run = REGISTRY.run
+
+from . import tools_history  # noqa: E402
+
+register(tools_history.SEARCH_HISTORY)
