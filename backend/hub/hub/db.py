@@ -199,11 +199,25 @@ MIGRATIONS = [
     CREATE INDEX tool_changes_msg ON tool_changes (message_id, created_at);
     CREATE INDEX tool_changes_pending ON tool_changes (created_at) WHERE undone_at IS NULL;
     """,
+    # 7: saved memories table with keyword search (job 2 step 5).
+    """
+    CREATE TABLE memories (
+        id         uuid PRIMARY KEY,
+        channel_id text NOT NULL REFERENCES channels (id),
+        message_id uuid REFERENCES messages (id) ON DELETE SET NULL,
+        text       text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        deleted_at timestamptz,
+        search     tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
+    );
+    CREATE INDEX memories_search ON memories USING GIN (search);
+    CREATE INDEX memories_live ON memories (created_at DESC) WHERE deleted_at IS NULL;
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
 SCHEDULE_KINDS = ("session", "due", "reminder")
-SEARCH_KINDS = ("messages", "tasks", "schedule")
+SEARCH_KINDS = ("messages", "tasks", "schedule", "memories")
 
 
 async def connect(dsn):
@@ -629,8 +643,54 @@ class Store:
                         "text": text,
                     },
                 ))
+        if "memories" in kinds:
+            rows = await self.pool.fetch(
+                "SELECT id, text, created_at FROM memories"
+                " WHERE channel_id = $1 AND deleted_at IS NULL"
+                " AND search @@ websearch_to_tsquery('english', $2)"
+                " ORDER BY created_at DESC, id DESC LIMIT $3",
+                channel, query, cap,
+            )
+            for r in rows:
+                local_dt = r["created_at"].astimezone()
+                hits.append((
+                    local_dt,
+                    {
+                        "kind": "memories",
+                        "id": str(r["id"]),
+                        "date": local_dt.date().isoformat(),
+                        "text": r["text"],
+                    },
+                ))
         hits.sort(key=lambda item: item[0], reverse=True)
         return [hit for _, hit in hits[:cap]]
+
+    # ------------------------------------------------------------ memories
+
+    _MEMORY_COLS = "id, channel_id, message_id, text, created_at, deleted_at"
+
+    async def add_memory(self, text, *, message_id=None, channel="everything"):
+        mid = _uuid(message_id) if message_id is not None else None
+        return await self.pool.fetchrow(
+            "INSERT INTO memories (id, channel_id, message_id, text)"
+            f" VALUES ($1, $2, $3, $4) RETURNING {self._MEMORY_COLS}",
+            uuid.uuid4(), channel, mid, text,
+        )
+
+    async def delete_memory(self, memory_id):
+        return await self.pool.fetchrow(
+            f"UPDATE memories SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL"
+            f" RETURNING {self._MEMORY_COLS}",
+            _uuid(memory_id),
+        )
+
+    async def list_memories(self, limit=50, channel="everything"):
+        return await self.pool.fetch(
+            f"SELECT {self._MEMORY_COLS} FROM memories"
+            " WHERE channel_id = $1 AND deleted_at IS NULL"
+            " ORDER BY created_at DESC, id DESC LIMIT $2",
+            channel, limit,
+        )
 
     # ------------------------------------------------------------ tool changes
 

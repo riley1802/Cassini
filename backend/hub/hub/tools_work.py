@@ -53,19 +53,9 @@ def _parse_time(value):
 
 
 async def _record_change(ctx, tool_name, kind, summary, *, target_id, before, after):
-    row = await ctx.store.record_tool_change(
-        tool_name,
-        kind,
-        summary,
-        target_id=target_id,
-        before=before,
-        after=after,
-        message_id=ctx.message_id,
-        actor=ctx.actor,
+    return await ctx.record_change(
+        tool_name, kind, summary, target_id=target_id, before=before, after=after
     )
-    entry = {"id": str(row["id"]), "kind": kind, "summary": summary, "undone": False}
-    ctx.changes.append(entry)
-    return row
 
 
 async def _list_tasks(ctx, args):

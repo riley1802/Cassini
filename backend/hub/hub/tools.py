@@ -31,6 +31,20 @@ class ToolContext:
     def now(self):
         return self.hub.now() if self.hub is not None else None
 
+    async def record_change(self, tool_name, kind, summary, *, target_id=None, before=None, after=None):
+        row = await self.store.record_tool_change(
+            tool_name,
+            kind,
+            summary,
+            target_id=target_id,
+            before=before,
+            after=after,
+            message_id=self.message_id,
+            actor=self.actor,
+        )
+        self.changes.append({"id": str(row["id"]), "kind": kind, "summary": summary, "undone": False})
+        return row
+
 
 @dataclass(frozen=True)
 class Tool:
@@ -148,7 +162,7 @@ schemas = REGISTRY.schemas
 run = REGISTRY.run
 undo = REGISTRY.undo
 
-from . import tools_history, tools_time, tools_work  # noqa: E402
+from . import tools_history, tools_memory, tools_time, tools_work  # noqa: E402
 
 register(tools_history.SEARCH_HISTORY)
 register(tools_time.CURRENT_TIME)
@@ -159,8 +173,10 @@ register(tools_work.FINISH_TASK)
 register(tools_work.LIST_SCHEDULE)
 register(tools_work.ADD_SCHEDULE_ITEM)
 register(tools_work.MOVE_SCHEDULE_ITEM)
+register(tools_memory.SAVE_MEMORY)
 register_undo("task.add", tools_work.undo_task_add)
 register_undo("task.update", tools_work.undo_task_restore)
 register_undo("task.finish", tools_work.undo_task_restore)
 register_undo("schedule.add", tools_work.undo_schedule_add)
 register_undo("schedule.move", tools_work.undo_schedule_move)
+register_undo("memory.add", tools_memory.undo_memory_add)

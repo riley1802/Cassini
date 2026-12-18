@@ -21,6 +21,7 @@ def test_registry_lists_tools_and_validates_every_schema():
         "list_schedule",
         "add_schedule_item",
         "move_schedule_item",
+        "save_memory",
     } <= set(names)
     assert len(names) == len(set(names))
 
@@ -328,6 +329,51 @@ async def test_reply_lists_changes_and_tool_undo_restores_every_kind(poly_stack)
         assert (await recv(a))["type"] == "error"
         await a.send(json.dumps({"type": "tool.undo", "id": str(uuid.uuid4())}))
         assert (await recv(a))["type"] == "error"
+
+
+async def test_save_memory_is_searchable_and_undoable(poly_stack):
+    poly_stack.hub.s.warm_on_sign_in = False
+    async with signed_in(poly_stack) as ws:
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [{
+                    "id": "c_mem",
+                    "type": "function",
+                    "function": {"name": "save_memory", "arguments": json.dumps({"text": "Riley hates the color orange."})},
+                }],
+            },
+            {"think": [], "answer": ["Remembered."]},
+        ]
+        await send(ws, "remember I hate orange", mode="flint")
+        ack = await recv(ws)
+        reply = (await until(ws, lambda e: e["type"] == "chat.reply"))[-1]
+
+        assert len(reply["changes"]) == 1
+        ch = reply["changes"][0]
+        assert ch["kind"] == "memory.add"
+        assert "Saved memory: Riley hates the color orange." == ch["summary"]
+
+        rows = await poly_stack.hub.store.list_memories()
+        assert len(rows) == 1
+        assert rows[0]["text"] == "Riley hates the color orange."
+        assert str(rows[0]["message_id"]) == ack["message_id"]
+
+        # Searchable via Job 1's search_history tool.
+        hits = await poly_stack.hub.store.search("orange", kind="memories")
+        assert len(hits) == 1 and hits[0]["kind"] == "memories"
+        assert "orange" in hits[0]["text"]
+        assert "Riley hates the color orange." in [
+            h["text"] for h in await poly_stack.hub.store.search("orange")
+        ]
+
+        # Undo deletes the memory from search.
+        await ws.send(json.dumps({"type": "tool.undo", "id": ch["id"]}))
+        assert (await recv(ws))["type"] == "tool.undone"
+        assert await poly_stack.hub.store.search("orange", kind="memories") == []
+        assert await poly_stack.hub.store.list_memories() == []
+
 
 
 
