@@ -5,9 +5,10 @@ each in its own transaction, under an advisory lock so two starts can't race.
 A step that has run is never edited; a change is a new step at the end.
 """
 
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 import json
 import uuid
+from zoneinfo import ZoneInfo
 
 import asyncpg
 
@@ -277,13 +278,99 @@ MIGRATIONS = [
         ADD COLUMN dream_run_id uuid REFERENCES dream_runs (id) ON DELETE SET NULL;
     CREATE INDEX tool_changes_dream ON tool_changes (dream_run_id, created_at);
     """,
+    # 12: health channel, log, day plan linked to schedule_items, and check-ins (job 8 step 2).
+    """
+    INSERT INTO channels (id, name) VALUES ('health', 'Health') ON CONFLICT (id) DO NOTHING;
+
+    CREATE TABLE health_log (
+        id          uuid PRIMARY KEY,
+        channel_id  text NOT NULL DEFAULT 'health' REFERENCES channels (id),
+        created_by  text NOT NULL DEFAULT 'riley' REFERENCES agents (id),
+        kind        text NOT NULL CHECK (kind IN ('meal', 'snack', 'water', 'med', 'sleep', 'note', 'steps', 'heart_rate')),
+        title       text NOT NULL,
+        detail      text,
+        value_num   double precision,
+        unit        text,
+        logged_at   timestamptz NOT NULL DEFAULT now(),
+        on_date     date NOT NULL,
+        at_time     time,
+        source      text NOT NULL DEFAULT 'chat' CHECK (source IN ('button', 'chat', 'health_connect')),
+        external_id text,
+        deleted_at  timestamptz,
+        created_at  timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX health_log_external
+        ON health_log (source, external_id) WHERE external_id IS NOT NULL;
+    CREATE INDEX health_log_day
+        ON health_log (on_date, logged_at) WHERE deleted_at IS NULL;
+
+    CREATE TABLE health_plan_items (
+        id          uuid PRIMARY KEY,
+        channel_id  text NOT NULL DEFAULT 'health' REFERENCES channels (id),
+        on_date     date NOT NULL,
+        at_time     time,
+        kind        text NOT NULL DEFAULT 'meal' CHECK (kind IN ('meal', 'snack', 'water', 'med', 'sleep', 'note')),
+        title       text NOT NULL,
+        detail      text,
+        status      text NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'done', 'skipped')),
+        made_by     text NOT NULL CHECK (made_by IN ('dreaming', 'rules', 'cassini', 'riley')),
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        updated_at  timestamptz NOT NULL DEFAULT now(),
+        deleted_at  timestamptz
+    );
+    CREATE INDEX health_plan_day
+        ON health_plan_items (on_date, at_time NULLS FIRST, id) WHERE deleted_at IS NULL;
+
+    DO $$
+    DECLARE c text;
+    BEGIN
+        SELECT conname INTO c FROM pg_constraint
+        WHERE conrelid = 'schedule_items'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%kind%';
+        IF c IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE schedule_items DROP CONSTRAINT %I', c);
+        END IF;
+    END $$;
+    ALTER TABLE schedule_items
+        ADD CONSTRAINT schedule_items_kind_check
+        CHECK (kind IN ('session', 'due', 'reminder', 'health'));
+    ALTER TABLE schedule_items
+        ADD COLUMN health_plan_item_id uuid UNIQUE REFERENCES health_plan_items (id) ON DELETE CASCADE;
+
+    CREATE TABLE health_checkins (
+        id            uuid PRIMARY KEY,
+        kind          text NOT NULL CHECK (kind IN ('meal', 'water')),
+        on_date       date NOT NULL,
+        scheduled_for timestamptz NOT NULL DEFAULT now(),
+        sent_at       timestamptz,
+        acked_at      timestamptz,
+        title         text NOT NULL,
+        body          text NOT NULL,
+        created_at    timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX health_checkins_day ON health_checkins (on_date, kind, sent_at DESC);
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
-SCHEDULE_KINDS = ("session", "due", "reminder")
+SCHEDULE_KINDS = ("session", "due", "reminder", "health")
 SEARCH_KINDS = ("messages", "tasks", "schedule", "memories", "opinions")
 PROBLEM_STATUSES = ("waiting", "approved", "fixing", "fixed", "dismissed")
 FILE_EDITORS = ("riley", "cassini", "dreaming")
+HEALTH_LOG_KINDS = ("meal", "snack", "water", "med", "sleep", "note", "steps", "heart_rate")
+HEALTH_SOURCES = ("button", "chat", "health_connect")
+HEALTH_PLAN_KINDS = ("meal", "snack", "water", "med", "sleep", "note")
+HEALTH_PLAN_STATUSES = ("planned", "done", "skipped")
+HEALTH_PLAN_MAKERS = ("dreaming", "rules", "cassini", "riley")
+HEALTH_CHECKIN_KINDS = ("meal", "water")
+HEALTH_TZ = ZoneInfo("America/Chicago")
+_UNSET = object()
+_MADE_BY_TO_AGENT = {
+    "dreaming": "dreaming",
+    "rules": "hub",
+    "cassini": "flint",
+    "riley": "riley",
+}
 
 
 async def connect(dsn):
@@ -595,7 +682,7 @@ class Store:
         iid = _uuid(item_id)
         async with self.pool.acquire() as con, con.transaction():
             old = await con.fetchrow(
-                f"SELECT {self._ITEM_COLS} FROM schedule_items WHERE id = $1 FOR UPDATE",
+                f"SELECT {self._ITEM_COLS}, health_plan_item_id FROM schedule_items WHERE id = $1 FOR UPDATE",
                 iid,
             )
             if old is None:
@@ -605,11 +692,19 @@ class Store:
             new_detail = None if clear_detail else (detail if detail is not None else old["detail"])
             new_date = on_date if on_date is not None else old["on_date"]
             new_time = None if clear_time else (at_time if at_time is not None else old["at_time"])
-            return await con.fetchrow(
+            updated = await con.fetchrow(
                 "UPDATE schedule_items SET kind = $2, title = $3, detail = $4,"
                 f" on_date = $5, at_time = $6 WHERE id = $1 RETURNING {self._ITEM_COLS}",
                 iid, new_kind, new_title, new_detail, new_date, new_time,
             )
+            if old["health_plan_item_id"] is not None:
+                await con.execute(
+                    "UPDATE health_plan_items SET title = $2, detail = $3, on_date = $4,"
+                    " at_time = $5, updated_at = now()"
+                    " WHERE id = $1 AND deleted_at IS NULL",
+                    old["health_plan_item_id"], new_title, new_detail, new_date, new_time,
+                )
+            return updated
 
     async def find_client_item(self, client_id):
         return await self.pool.fetchrow(
@@ -627,10 +722,22 @@ class Store:
         )
 
     async def delete_schedule_item(self, item_id):
-        """True if an item was deleted."""
-        status = await self.pool.execute(
-            "DELETE FROM schedule_items WHERE id = $1", _uuid(item_id))
-        return status.endswith(" 1")
+        """True if an item was deleted. Soft-deletes any linked health_plan_items row."""
+        iid = _uuid(item_id)
+        async with self.pool.acquire() as con, con.transaction():
+            row = await con.fetchrow(
+                "DELETE FROM schedule_items WHERE id = $1 RETURNING health_plan_item_id",
+                iid,
+            )
+            if row is None:
+                return False
+            if row["health_plan_item_id"] is not None:
+                await con.execute(
+                    "UPDATE health_plan_items SET deleted_at = now(), updated_at = now()"
+                    " WHERE id = $1 AND deleted_at IS NULL",
+                    row["health_plan_item_id"],
+                )
+            return True
 
     # ------------------------------------------------------------ search
 
@@ -1042,9 +1149,381 @@ class Store:
             _uuid(change_id),
         )
 
+    # ------------------------------------------------------------ health
+
+    _HEALTH_LOG_COLS = (
+        "id, channel_id, created_by, kind, title, detail, value_num, unit,"
+        " logged_at, on_date, at_time, source, external_id, deleted_at, created_at"
+    )
+    _HEALTH_PLAN_SELECT = (
+        "p.id, p.channel_id, p.on_date, p.at_time, p.kind, p.title, p.detail,"
+        " p.status, p.made_by, p.created_at, p.updated_at, p.deleted_at,"
+        " s.id AS schedule_item_id"
+    )
+    _HEALTH_CHECKIN_COLS = "id, kind, on_date, scheduled_for, sent_at, acked_at, title, body, created_at"
+
+    async def add_health_log(self, kind, title, *, detail=None, value_num=None, unit=None,
+                             logged_at=None, on_date=None, at_time=_UNSET, created_by="riley",
+                             source="chat", external_id=None, channel="health"):
+        if kind not in HEALTH_LOG_KINDS:
+            raise ValueError(f"unknown health log kind {kind!r}")
+        if source not in HEALTH_SOURCES:
+            raise ValueError(f"unknown health source {source!r}")
+        now_local = datetime.now(HEALTH_TZ)
+        if logged_at is None:
+            if on_date is None:
+                local_dt = now_local
+            elif at_time is not None and at_time is not _UNSET:
+                local_dt = datetime.combine(on_date, at_time, tzinfo=HEALTH_TZ)
+            elif on_date == now_local.date():
+                local_dt = now_local
+            else:
+                local_dt = datetime.combine(on_date, time(12, 0), tzinfo=HEALTH_TZ)
+            ts = local_dt.astimezone(timezone.utc)
+        else:
+            ts = logged_at if logged_at.tzinfo is not None else logged_at.replace(tzinfo=timezone.utc)
+            local_dt = ts.astimezone(HEALTH_TZ)
+        use_date = on_date if on_date is not None else local_dt.date()
+        use_time = local_dt.time().replace(tzinfo=None, microsecond=0) if at_time is _UNSET else at_time
+        sql = (
+            "INSERT INTO health_log"
+            " (id, channel_id, created_by, kind, title, detail, value_num, unit,"
+            "  logged_at, on_date, at_time, source, external_id)"
+            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)"
+        )
+        if external_id is not None:
+            sql += (
+                " ON CONFLICT (source, external_id) WHERE external_id IS NOT NULL"
+                " DO UPDATE SET title = EXCLUDED.title, detail = EXCLUDED.detail,"
+                " value_num = EXCLUDED.value_num, unit = EXCLUDED.unit,"
+                " logged_at = EXCLUDED.logged_at, on_date = EXCLUDED.on_date,"
+                " at_time = EXCLUDED.at_time, deleted_at = NULL"
+            )
+        sql += f" RETURNING {self._HEALTH_LOG_COLS}"
+        return await self.pool.fetchrow(
+            sql,
+            uuid.uuid4(), channel, created_by, kind, title, detail,
+            float(value_num) if value_num is not None else None,
+            unit, ts, use_date, use_time, source, external_id,
+        )
+
+    async def get_health_log(self, entry_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._HEALTH_LOG_COLS} FROM health_log WHERE id = $1 AND deleted_at IS NULL",
+            _uuid(entry_id),
+        )
+
+    async def list_health_log(self, on_date=None, *, start_date=None, end_date=None,
+                              kind=None, limit=100, newest_first=False):
+        if kind is not None and kind not in HEALTH_LOG_KINDS:
+            raise ValueError(f"unknown health log kind {kind!r}")
+        clauses = ["deleted_at IS NULL"]
+        params = []
+        if on_date is not None:
+            params.append(on_date)
+            clauses.append(f"on_date = ${len(params)}")
+        else:
+            if start_date is not None:
+                params.append(start_date)
+                clauses.append(f"on_date >= ${len(params)}")
+            if end_date is not None:
+                params.append(end_date)
+                clauses.append(f"on_date <= ${len(params)}")
+        if kind is not None:
+            params.append(kind)
+            clauses.append(f"kind = ${len(params)}")
+        params.append(limit)
+        order = "DESC" if newest_first else "ASC"
+        return await self.pool.fetch(
+            f"SELECT {self._HEALTH_LOG_COLS} FROM health_log"
+            f" WHERE {' AND '.join(clauses)}"
+            f" ORDER BY on_date {order}, logged_at {order}, id {order} LIMIT ${len(params)}",
+            *params,
+        )
+
+    async def latest_health_log(self, kinds, *, on_date=None, before=None):
+        clauses = ["deleted_at IS NULL", "kind = ANY($1::text[])"]
+        params = [list(kinds)]
+        if on_date is not None:
+            params.append(on_date)
+            clauses.append(f"on_date = ${len(params)}")
+        if before is not None:
+            params.append(before)
+            clauses.append(f"logged_at <= ${len(params)}")
+        return await self.pool.fetchrow(
+            f"SELECT {self._HEALTH_LOG_COLS} FROM health_log"
+            f" WHERE {' AND '.join(clauses)} ORDER BY logged_at DESC, id DESC LIMIT 1",
+            *params,
+        )
+
+    async def delete_health_log(self, entry_id):
+        return await self.pool.fetchrow(
+            f"UPDATE health_log SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL"
+            f" RETURNING {self._HEALTH_LOG_COLS}",
+            _uuid(entry_id),
+        )
+
+    async def restore_health_log(self, entry_id, before):
+        eid = _uuid(entry_id)
+        return await self.pool.fetchrow(
+            f"UPDATE health_log SET kind = $2, title = $3, detail = $4, value_num = $5,"
+            f" unit = $6, on_date = $7, at_time = $8, deleted_at = NULL"
+            f" WHERE id = $1 RETURNING {self._HEALTH_LOG_COLS}",
+            eid, before["kind"], before["title"], before.get("detail"),
+            before.get("value"), before.get("unit"),
+            date_from_iso(before["date"]), time_from_iso(before.get("time")),
+        )
+
+    async def _fetch_health_plan_row(self, con, plan_id):
+        return await con.fetchrow(
+            f"SELECT {self._HEALTH_PLAN_SELECT}"
+            " FROM health_plan_items p"
+            " LEFT JOIN schedule_items s ON s.health_plan_item_id = p.id"
+            " WHERE p.id = $1 AND p.deleted_at IS NULL",
+            plan_id,
+        )
+
+    async def add_health_plan_item(self, kind, title, on_date, at_time=None, *, detail=None,
+                                   made_by="dreaming", status="planned", created_by=None,
+                                   channel="health"):
+        if kind not in HEALTH_PLAN_KINDS:
+            raise ValueError(f"unknown health plan kind {kind!r}")
+        if status not in HEALTH_PLAN_STATUSES:
+            raise ValueError(f"unknown health plan status {status!r}")
+        if made_by not in HEALTH_PLAN_MAKERS:
+            raise ValueError(f"unknown made_by {made_by!r}")
+        agent = created_by or _MADE_BY_TO_AGENT[made_by]
+        plan_id = uuid.uuid4()
+        async with self.pool.acquire() as con, con.transaction():
+            await con.execute(
+                "INSERT INTO health_plan_items"
+                " (id, channel_id, on_date, at_time, kind, title, detail, status, made_by)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                plan_id, channel, on_date, at_time, kind, title, detail, status, made_by,
+            )
+            if status != "skipped":
+                await con.execute(
+                    "INSERT INTO schedule_items"
+                    " (id, channel_id, created_by, kind, title, detail, on_date, at_time, health_plan_item_id)"
+                    " VALUES ($1, $2, $3, 'health', $4, $5, $6, $7, $8)",
+                    uuid.uuid4(), channel, agent, title, detail, on_date, at_time, plan_id,
+                )
+            return await self._fetch_health_plan_row(con, plan_id)
+
+    async def get_health_plan_item(self, plan_id):
+        async with self.pool.acquire() as con:
+            return await self._fetch_health_plan_row(con, _uuid(plan_id))
+
+    async def list_health_plan_items(self, on_date, *, include_skipped=False):
+        clauses = ["p.deleted_at IS NULL", "p.on_date = $1"]
+        if not include_skipped:
+            clauses.append("p.status <> 'skipped'")
+        return await self.pool.fetch(
+            f"SELECT {self._HEALTH_PLAN_SELECT}"
+            " FROM health_plan_items p"
+            " LEFT JOIN schedule_items s ON s.health_plan_item_id = p.id"
+            f" WHERE {' AND '.join(clauses)}"
+            " ORDER BY p.at_time NULLS FIRST, p.created_at, p.id",
+            on_date,
+        )
+
+    async def update_health_plan_item(self, plan_id, *, kind=None, title=None, detail=None,
+                                      clear_detail=False, on_date=None, at_time=None,
+                                      clear_time=False, status=None, made_by=None):
+        if kind is not None and kind not in HEALTH_PLAN_KINDS:
+            raise ValueError(f"unknown health plan kind {kind!r}")
+        if status is not None and status not in HEALTH_PLAN_STATUSES:
+            raise ValueError(f"unknown health plan status {status!r}")
+        if made_by is not None and made_by not in HEALTH_PLAN_MAKERS:
+            raise ValueError(f"unknown made_by {made_by!r}")
+        pid = _uuid(plan_id)
+        async with self.pool.acquire() as con, con.transaction():
+            old = await con.fetchrow(
+                f"SELECT {self._HEALTH_PLAN_SELECT}"
+                " FROM health_plan_items p"
+                " LEFT JOIN schedule_items s ON s.health_plan_item_id = p.id"
+                " WHERE p.id = $1 AND p.deleted_at IS NULL FOR UPDATE OF p",
+                pid,
+            )
+            if old is None:
+                return None
+            new_kind = kind if kind is not None else old["kind"]
+            new_title = title if title is not None else old["title"]
+            new_detail = None if clear_detail else (detail if detail is not None else old["detail"])
+            new_date = on_date if on_date is not None else old["on_date"]
+            new_time = None if clear_time else (at_time if at_time is not None else old["at_time"])
+            new_status = status if status is not None else old["status"]
+            new_maker = made_by if made_by is not None else old["made_by"]
+            await con.execute(
+                "UPDATE health_plan_items SET kind = $2, title = $3, detail = $4,"
+                " on_date = $5, at_time = $6, status = $7, made_by = $8, updated_at = now()"
+                " WHERE id = $1",
+                pid, new_kind, new_title, new_detail, new_date, new_time, new_status, new_maker,
+            )
+            if new_status == "skipped":
+                await con.execute(
+                    "DELETE FROM schedule_items WHERE health_plan_item_id = $1", pid
+                )
+            elif old["schedule_item_id"] is not None:
+                await con.execute(
+                    "UPDATE schedule_items SET title = $2, detail = $3, on_date = $4, at_time = $5"
+                    " WHERE id = $1",
+                    old["schedule_item_id"], new_title, new_detail, new_date, new_time,
+                )
+            else:
+                await con.execute(
+                    "INSERT INTO schedule_items"
+                    " (id, channel_id, created_by, kind, title, detail, on_date, at_time, health_plan_item_id)"
+                    " VALUES ($1, $2, $3, 'health', $4, $5, $6, $7, $8)",
+                    uuid.uuid4(), old["channel_id"], _MADE_BY_TO_AGENT[new_maker],
+                    new_title, new_detail, new_date, new_time, pid,
+                )
+            return await self._fetch_health_plan_row(con, pid)
+
+    async def delete_health_plan_item(self, plan_id):
+        pid = _uuid(plan_id)
+        async with self.pool.acquire() as con, con.transaction():
+            before = await self._fetch_health_plan_row(con, pid)
+            if before is None:
+                return None
+            await con.execute(
+                "DELETE FROM schedule_items WHERE health_plan_item_id = $1", pid
+            )
+            await con.execute(
+                "UPDATE health_plan_items SET deleted_at = now(), updated_at = now() WHERE id = $1",
+                pid,
+            )
+            return before
+
+    async def restore_health_plan_item(self, plan_id, before):
+        pid = _uuid(plan_id)
+        status = before["status"]
+        on_date = date_from_iso(before["date"])
+        at_time = time_from_iso(before.get("time"))
+        made_by = before["made_by"]
+        async with self.pool.acquire() as con, con.transaction():
+            row = await con.fetchrow(
+                "UPDATE health_plan_items SET kind = $2, title = $3, detail = $4,"
+                " on_date = $5, at_time = $6, status = $7, made_by = $8,"
+                " deleted_at = NULL, updated_at = now()"
+                " WHERE id = $1 RETURNING channel_id",
+                pid, before["kind"], before["title"], before.get("detail"),
+                on_date, at_time, status, made_by,
+            )
+            if row is None:
+                return None
+            await con.execute("DELETE FROM schedule_items WHERE health_plan_item_id = $1", pid)
+            if status != "skipped":
+                await con.execute(
+                    "INSERT INTO schedule_items"
+                    " (id, channel_id, created_by, kind, title, detail, on_date, at_time, health_plan_item_id)"
+                    " VALUES ($1, $2, $3, 'health', $4, $5, $6, $7, $8)",
+                    uuid.uuid4(), row["channel_id"], _MADE_BY_TO_AGENT[made_by],
+                    before["title"], before.get("detail"), on_date, at_time, pid,
+                )
+            return await self._fetch_health_plan_row(con, pid)
+
+    async def replace_unstarted_health_plan(self, on_date, items, *, made_by="dreaming", channel="health"):
+        """Replaces unstarted (`status = 'planned'`) auto-generated items for `on_date` cleanly."""
+        if made_by not in HEALTH_PLAN_MAKERS:
+            raise ValueError(f"unknown made_by {made_by!r}")
+        agent = _MADE_BY_TO_AGENT[made_by]
+        async with self.pool.acquire() as con, con.transaction():
+            removed_sched = await con.fetch(
+                "DELETE FROM schedule_items s USING health_plan_items p"
+                " WHERE s.health_plan_item_id = p.id"
+                " AND p.on_date = $1 AND p.status = 'planned' AND p.deleted_at IS NULL"
+                " AND p.made_by IN ('dreaming', 'rules')"
+                " RETURNING s.id",
+                on_date,
+            )
+            await con.execute(
+                "UPDATE health_plan_items SET deleted_at = now(), updated_at = now()"
+                " WHERE on_date = $1 AND status = 'planned' AND deleted_at IS NULL"
+                " AND made_by IN ('dreaming', 'rules')",
+                on_date,
+            )
+            created = []
+            for spec in items:
+                kind = spec["kind"]
+                if kind not in HEALTH_PLAN_KINDS:
+                    raise ValueError(f"unknown health plan kind {kind!r}")
+                plan_id = uuid.uuid4()
+                at_time = spec.get("at_time")
+                detail = spec.get("detail")
+                title = spec["title"]
+                await con.execute(
+                    "INSERT INTO health_plan_items"
+                    " (id, channel_id, on_date, at_time, kind, title, detail, status, made_by)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, $7, 'planned', $8)",
+                    plan_id, channel, on_date, at_time, kind, title, detail, made_by,
+                )
+                await con.execute(
+                    "INSERT INTO schedule_items"
+                    " (id, channel_id, created_by, kind, title, detail, on_date, at_time, health_plan_item_id)"
+                    " VALUES ($1, $2, $3, 'health', $4, $5, $6, $7, $8)",
+                    uuid.uuid4(), channel, agent, title, detail, on_date, at_time, plan_id,
+                )
+                created.append(await self._fetch_health_plan_row(con, plan_id))
+            return created, [str(r["id"]) for r in removed_sched]
+
+    async def add_health_checkin(self, kind, on_date, title, body, *, scheduled_for=None, sent_at=None):
+        if kind not in HEALTH_CHECKIN_KINDS:
+            raise ValueError(f"unknown check-in kind {kind!r}")
+        now = datetime.now(timezone.utc)
+        sched = scheduled_for or now
+        sent = sent_at if sent_at is not None else now
+        return await self.pool.fetchrow(
+            "INSERT INTO health_checkins (id, kind, on_date, scheduled_for, sent_at, title, body)"
+            f" VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {self._HEALTH_CHECKIN_COLS}",
+            uuid.uuid4(), kind, on_date, sched, sent, title, body,
+        )
+
+    async def last_health_checkin(self, on_date, kind=None):
+        if kind is not None:
+            if kind not in HEALTH_CHECKIN_KINDS:
+                raise ValueError(f"unknown check-in kind {kind!r}")
+            return await self.pool.fetchrow(
+                f"SELECT {self._HEALTH_CHECKIN_COLS} FROM health_checkins"
+                " WHERE on_date = $1 AND kind = $2 AND sent_at IS NOT NULL"
+                " ORDER BY sent_at DESC, id DESC LIMIT 1",
+                on_date, kind,
+            )
+        return await self.pool.fetchrow(
+            f"SELECT {self._HEALTH_CHECKIN_COLS} FROM health_checkins"
+            " WHERE on_date = $1 AND sent_at IS NOT NULL"
+            " ORDER BY sent_at DESC, id DESC LIMIT 1",
+            on_date,
+        )
+
+    async def list_health_checkins(self, on_date):
+        return await self.pool.fetch(
+            f"SELECT {self._HEALTH_CHECKIN_COLS} FROM health_checkins"
+            " WHERE on_date = $1 ORDER BY scheduled_for, id",
+            on_date,
+        )
+
+    async def ack_health_checkin(self, checkin_id):
+        return await self.pool.fetchrow(
+            f"UPDATE health_checkins SET acked_at = coalesce(acked_at, now())"
+            f" WHERE id = $1 RETURNING {self._HEALTH_CHECKIN_COLS}",
+            _uuid(checkin_id),
+        )
+
 
 def _iso(t):
     return t.isoformat() if t is not None else None
+
+
+def date_from_iso(value):
+    from datetime import date as _date
+    return _date.fromisoformat(value) if isinstance(value, str) else value
+
+
+def time_from_iso(value):
+    if value is None or isinstance(value, time):
+        return value
+    return datetime.strptime(value, "%H:%M").time()
 
 
 def task_json(r):
@@ -1058,6 +1537,38 @@ def item_json(r):
             "date": r["on_date"].isoformat(),
             "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
             "by": r["created_by"]}
+
+
+def health_log_json(r):
+    return {
+        "id": str(r["id"]),
+        "kind": r["kind"],
+        "title": r["title"],
+        "detail": r["detail"],
+        "value": r["value_num"],
+        "unit": r["unit"],
+        "date": r["on_date"].isoformat(),
+        "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
+        "logged_at": _iso(r["logged_at"]),
+        "source": r["source"],
+        "external_id": r["external_id"],
+        "by": r["created_by"],
+    }
+
+
+def health_plan_json(r):
+    sid = r["schedule_item_id"] if "schedule_item_id" in r else None
+    return {
+        "id": str(r["id"]),
+        "kind": r["kind"],
+        "title": r["title"],
+        "detail": r["detail"],
+        "date": r["on_date"].isoformat(),
+        "time": r["at_time"].strftime("%H:%M") if r["at_time"] is not None else None,
+        "status": r["status"],
+        "made_by": r["made_by"],
+        "schedule_item_id": str(sid) if sid is not None else None,
+    }
 
 
 def _strip_line(text, target, *, is_opinions=False):
