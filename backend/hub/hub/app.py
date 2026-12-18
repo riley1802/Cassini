@@ -26,6 +26,7 @@ import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from . import db
+from . import health_plan
 from . import prompts
 from . import tools
 from .auth import Auth, Challenge, Fail
@@ -445,6 +446,8 @@ class Hub:
         item = item_json(row)
         await ws.send_json({"type": "schedule.ack", "client_id": client_id, "item": item})
         await self.broadcast_except(ws, {"type": "schedule.changed", "item": item})
+        if kind != "health":
+            await health_plan.trigger_day_replan(self, on_date)
 
     async def schedule_delete(self, msg):
         item_id = msg.get("id")
@@ -452,12 +455,15 @@ class Hub:
             raise BadRequest("Automatic runs come from the desktop's timers and can't be "
                              "deleted here.")
         try:
+            existing = await self.store.get_schedule_item(item_id)
             deleted = await self.store.delete_schedule_item(item_id)
         except ValueError:
             raise BadRequest("id is not a schedule item id") from None
         if not deleted:
             raise BadRequest("That item is gone.")
         await self.broadcast({"type": "schedule.deleted", "id": str(item_id)})
+        if existing is not None and existing["kind"] != "health":
+            await health_plan.trigger_day_replan(self, existing["on_date"])
 
     async def tool_undo(self, msg):
         change_id = msg.get("id")

@@ -2,7 +2,7 @@
 
 from datetime import datetime, time, timedelta, timezone
 
-from . import db, tools_files, tools_work
+from . import db, health_plan, tools_files, tools_work
 from .tools import Tool, ToolError
 
 LOG_TOOL_KINDS = ("meal", "snack", "water", "med", "note")
@@ -88,6 +88,8 @@ async def _log_health(ctx, args):
         before=None,
         after=entry,
     )
+    if kind == "meal" and ctx.hub is not None:
+        await health_plan.trigger_day_replan(ctx.hub, on_date)
     return {"ok": True, "change_id": str(change["id"]), "entry": entry}
 
 

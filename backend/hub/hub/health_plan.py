@@ -170,3 +170,203 @@ async def generate_daily_health_plan(hub, day=None, *, made_by="dreaming", force
                 if srow is not None:
                     await hub.broadcast({"type": "schedule.changed", "item": db.item_json(srow)})
     return created
+
+
+def _to_mins(t):
+    return t.hour * 60 + t.minute
+
+
+def _from_mins(mins):
+    mins = max(0, min(mins, 23 * 60 + 45))
+    return time(mins // 60, mins % 60)
+
+
+def _ceil_slot(mins, step=15):
+    rem = mins % step
+    return mins if rem == 0 else mins + (step - rem)
+
+
+def _free_slot(start_mins, busy_windows, *, step=30, max_mins=22 * 60 + 30):
+    candidate = start_mins
+    while candidate <= max_mins:
+        conflict = False
+        for b_start, b_end in busy_windows:
+            if (b_start - 15) <= candidate < b_end:
+                conflict = True
+                candidate = max(candidate + step, _ceil_slot(b_end, 15))
+                break
+        if not conflict:
+            return candidate
+    return min(start_mins, max_mins)
+
+
+async def _busy_windows(hub, day):
+    rows = await hub.store.schedule_items(day, day)
+    times = [r["at_time"] for r in rows if r["kind"] != "health" and r["at_time"] is not None]
+    if getattr(hub, "timers", None) and hub.timers.timers:
+        runs, _ = await hub.timers.upcoming(day, day)
+        for run in runs:
+            if run.get("time"):
+                times.append(datetime.strptime(run["time"], "%H:%M").time())
+    windows = []
+    for t in times:
+        m = _to_mins(t)
+        windows.append((m, m + 45))
+    windows.sort()
+    return windows
+
+
+async def replan_rules(hub, day=None, *, now_local=None):
+    """Deterministic instant shifts for remaining planned health items around Schedule changes & meals."""
+    local_now = now_local or hub.now().astimezone(db.HEALTH_TZ)
+    target_day = day or local_now.date()
+    plans = await hub.store.list_health_plan_items(target_day)
+    remaining = [p for p in plans if p["status"] == "planned" and p["at_time"] is not None]
+    if not remaining:
+        return []
+
+    busy = await _busy_windows(hub, target_day)
+    meal_logs = await hub.store.list_health_log(on_date=target_day, kind="meal")
+    meal_times = [m["at_time"] for m in meal_logs if m["at_time"] is not None]
+    last_meal_mins = max((_to_mins(t) for t in meal_times), default=None)
+    now_mins = _to_mins(local_now.time()) if target_day == local_now.date() else 0
+
+    satisfied_meal_id = None
+    if last_meal_mins is not None:
+        earlier_meals = [
+            p for p in remaining if p["kind"] == "meal" and _to_mins(p["at_time"]) <= last_meal_mins + 30
+        ]
+        if earlier_meals:
+            closest = max(earlier_meals, key=lambda p: _to_mins(p["at_time"]))
+            if last_meal_mins - _to_mins(closest["at_time"]) <= 180:
+                satisfied_meal_id = closest["id"]
+
+    changed = []
+    min_next_meal = (last_meal_mins + 210) if last_meal_mins is not None else 0
+
+    for p in remaining:
+        old_time = p["at_time"]
+        old_mins = _to_mins(old_time)
+        if p["id"] == satisfied_meal_id:
+            updated = await hub.store.update_health_plan_item(
+                p["id"], status="done", made_by="rules"
+            )
+            if updated is not None:
+                changed.append(updated)
+            continue
+
+        if last_meal_mins is not None and p["kind"] == "meal" and old_mins < last_meal_mins:
+            # Older unlogged meal superseded by a much later meal today.
+            updated = await hub.store.update_health_plan_item(
+                p["id"], status="skipped", made_by="rules"
+            )
+            if updated is not None:
+                changed.append(updated)
+            continue
+
+        target_mins = old_mins
+        if p["kind"] == "meal" and min_next_meal > target_mins:
+            target_mins = _ceil_slot(min_next_meal, 15)
+        if target_day == local_now.date() and target_mins < now_mins - 15:
+            target_mins = _ceil_slot(now_mins + 15, 15)
+
+        resolved_mins = _free_slot(target_mins, busy)
+        new_time = _from_mins(resolved_mins)
+        if p["kind"] == "meal":
+            min_next_meal = max(min_next_meal, resolved_mins + 210)
+
+        if new_time != old_time:
+            updated = await hub.store.update_health_plan_item(
+                p["id"], at_time=new_time, made_by="rules"
+            )
+            if updated is not None:
+                changed.append(updated)
+
+    if changed and hasattr(hub, "broadcast"):
+        for row in changed:
+            if row["status"] == "skipped":
+                continue
+            sid = row["schedule_item_id"]
+            if sid is not None:
+                srow = await hub.store.get_schedule_item(sid)
+                if srow is not None:
+                    await hub.broadcast({"type": "schedule.changed", "item": db.item_json(srow)})
+    return changed
+
+
+async def refine_health_plan(hub, day=None, *, now_local=None):
+    """Background Qwen3.6 refinement after rule shifts; skips when Minty is busy or unreachable."""
+    from .dreaming import check_minty_ready
+
+    local_now = now_local or hub.now().astimezone(db.HEALTH_TZ)
+    target_day = day or local_now.date()
+    plans = await hub.store.list_health_plan_items(target_day)
+    if not any(p["status"] == "planned" for p in plans):
+        return None
+
+    ok, reason = await check_minty_ready(hub)
+    if not ok:
+        logger.info("Health plan refinement skipped for %s: %s", target_day.isoformat(), reason)
+        return None
+
+    sched_items = await _schedule_summary(hub, target_day)
+    health_md = (await hub.store.get_cassini_file("health.md") or "").strip()
+    today_logs = [db.health_log_json(r) for r in await hub.store.list_health_log(on_date=target_day)]
+    current_plan = [db.health_plan_json(p) for p in plans]
+    payload = {
+        "plan_date": target_day.isoformat(),
+        "current_time": local_now.strftime("%H:%M"),
+        "schedule": sched_items,
+        "health_profile": health_md or "(none saved yet)",
+        "today_health_log": today_logs,
+        "current_plan": current_plan,
+        "note": "Refine only remaining planned items cleanly around updated schedule and today's meals.",
+    }
+    messages = [
+        {"role": "system", "content": PLAN_SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(payload, indent=2)},
+    ]
+
+    async def quiet(_stage, **_fields):
+        pass
+
+    try:
+        answer = await hub.flint.ask(
+            messages, quiet, priority=BACKGROUND, model=_dream_model(hub)
+        )
+    except FlintError as e:
+        logger.warning("Health plan refinement failed for %s: %s", target_day.isoformat(), e)
+        return None
+
+    specs = extract_plan_items(answer)
+    if not specs:
+        return None
+
+    created, removed_sched_ids = await hub.store.replace_unstarted_health_plan(
+        target_day, specs, made_by="cassini"
+    )
+    if hasattr(hub, "broadcast"):
+        for sid in removed_sched_ids:
+            await hub.broadcast({"type": "schedule.deleted", "id": sid})
+        for plan_row in created:
+            if plan_row["schedule_item_id"] is not None:
+                srow = await hub.store.get_schedule_item(plan_row["schedule_item_id"])
+                if srow is not None:
+                    await hub.broadcast({"type": "schedule.changed", "item": db.item_json(srow)})
+    return created
+
+
+async def trigger_day_replan(hub, on_date):
+    """Applies instant rules for today and queues Minty Qwen3.6 refinement in the background."""
+    if hub is None:
+        return []
+    local_now = hub.now().astimezone(db.HEALTH_TZ)
+    if on_date != local_now.date():
+        return []
+    plans = await hub.store.list_health_plan_items(on_date)
+    if not any(p["status"] == "planned" for p in plans):
+        return []
+    changed = await replan_rules(hub, on_date, now_local=local_now)
+    if hasattr(hub, "_spawn") and getattr(hub, "flint", None) is not None:
+        hub._spawn(refine_health_plan(hub, on_date, now_local=local_now))
+    return changed

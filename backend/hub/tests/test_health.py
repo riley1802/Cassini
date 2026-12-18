@@ -411,3 +411,60 @@ async def test_nightly_health_plan_runs_at_background_and_mirrors_schedule(poly_
         ("Lunch", time(13, 15), "dreaming"),
         ("Hydrate", time(15, 30), "dreaming"),
     ]
+
+
+async def test_day_replan_rules_and_minty_skip(poly_stack, caplog):
+    import asyncio
+    import logging
+
+    caplog.set_level(logging.INFO, logger="hub.health_plan")
+    store = poly_stack.hub.store
+    day = date(2026, 12, 24)
+    # 10:00 AM Central on 2026-12-24 -> 16:00 UTC
+    poly_stack.hub.now = lambda: datetime(2026, 12, 24, 16, 0, tzinfo=timezone.utc)
+    poly_stack.hub.s.warm_on_sign_in = False
+
+    lunch = await store.add_health_plan_item("meal", "Lunch", day, time(12, 0), made_by="dreaming")
+    dinner = await store.add_health_plan_item("meal", "Dinner", day, time(18, 0), made_by="dreaming")
+
+    # 1. Schedule collision at 12:00 while Minty is unreachable (rules still shift instantly!).
+    poly_stack.flint_server.should_exit = True
+    await asyncio.sleep(0.2)
+
+    async with signed_in(poly_stack) as ws:
+        await ws.send(json.dumps({
+            "type": "schedule.add",
+            "client_id": str(uuid.uuid4()),
+            "kind": "session",
+            "title": "Team review",
+            "date": day.isoformat(),
+            "time": "12:00",
+        }))
+        ack = await recv(ws)
+        assert ack["type"] == "schedule.ack"
+        await asyncio.sleep(0.1)
+
+    lunch_after = await store.get_health_plan_item(lunch["id"])
+    assert lunch_after["made_by"] == "rules"
+    assert lunch_after["at_time"] == time(12, 45) or lunch_after["at_time"] == time(13, 0)
+    mirrored = await store.get_schedule_item(lunch["schedule_item_id"])
+    assert mirrored["at_time"] == lunch_after["at_time"]
+    assert "Health plan refinement skipped" in caplog.text
+
+    # 2. Logging a late meal via ToolContext shifts Dinner >= 3.5h out via rules when gaming.
+    poly_stack.hub.now = lambda: datetime(2026, 12, 24, 21, 0, tzinfo=timezone.utc)  # 15:00 CST
+    poly_stack.hub.is_gaming = lambda: True
+    ctx = ToolContext(hub=poly_stack.hub, store=store, actor="flint")
+    await tools.run(
+        "log_health",
+        {"kind": "meal", "title": "Late tacos", "date": day.isoformat(), "time": "15:00"},
+        ctx,
+    )
+    await asyncio.sleep(0.05)
+
+    lunch_done = await store.get_health_plan_item(lunch["id"])
+    assert lunch_done["status"] == "done"
+    assert lunch_done["made_by"] == "rules"
+    dinner_after = await store.get_health_plan_item(dinner["id"])
+    assert dinner_after["made_by"] == "rules"
+    assert dinner_after["at_time"] == time(18, 30)
