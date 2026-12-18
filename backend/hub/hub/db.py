@@ -213,11 +213,26 @@ MIGRATIONS = [
     CREATE INDEX memories_search ON memories USING GIN (search);
     CREATE INDEX memories_live ON memories (created_at DESC) WHERE deleted_at IS NULL;
     """,
+    # 8: problems file table for the self-fix loop (job 2 step 6).
+    """
+    CREATE TABLE problems (
+        id         uuid PRIMARY KEY,
+        message_id uuid REFERENCES messages (id) ON DELETE SET NULL,
+        complaint  text NOT NULL,
+        status     text NOT NULL DEFAULT 'waiting'
+                   CHECK (status IN ('waiting', 'approved', 'fixing', 'fixed', 'dismissed')),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        deleted_at timestamptz
+    );
+    CREATE INDEX problems_live ON problems (created_at DESC) WHERE deleted_at IS NULL;
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
 SCHEDULE_KINDS = ("session", "due", "reminder")
 SEARCH_KINDS = ("messages", "tasks", "schedule", "memories")
+PROBLEM_STATUSES = ("waiting", "approved", "fixing", "fixed", "dismissed")
 
 
 async def connect(dsn):
@@ -690,6 +705,43 @@ class Store:
             " WHERE channel_id = $1 AND deleted_at IS NULL"
             " ORDER BY created_at DESC, id DESC LIMIT $2",
             channel, limit,
+        )
+
+    # ------------------------------------------------------------ problems
+
+    _PROBLEM_COLS = "id, message_id, complaint, status, created_at, updated_at, deleted_at"
+
+    async def add_problem(self, complaint, *, message_id=None, status="waiting"):
+        if status not in PROBLEM_STATUSES:
+            raise ValueError(f"unknown problem status {status!r}")
+        mid = _uuid(message_id) if message_id is not None else None
+        return await self.pool.fetchrow(
+            "INSERT INTO problems (id, message_id, complaint, status)"
+            f" VALUES ($1, $2, $3, $4) RETURNING {self._PROBLEM_COLS}",
+            uuid.uuid4(), mid, complaint, status,
+        )
+
+    async def delete_problem(self, problem_id):
+        return await self.pool.fetchrow(
+            f"UPDATE problems SET deleted_at = now(), updated_at = now()"
+            f" WHERE id = $1 AND deleted_at IS NULL RETURNING {self._PROBLEM_COLS}",
+            _uuid(problem_id),
+        )
+
+    async def list_problems(self, status=None, limit=50):
+        if status is not None:
+            if status not in PROBLEM_STATUSES:
+                raise ValueError(f"unknown problem status {status!r}")
+            return await self.pool.fetch(
+                f"SELECT {self._PROBLEM_COLS} FROM problems"
+                " WHERE deleted_at IS NULL AND status = $1"
+                " ORDER BY created_at DESC, id DESC LIMIT $2",
+                status, limit,
+            )
+        return await self.pool.fetch(
+            f"SELECT {self._PROBLEM_COLS} FROM problems"
+            " WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1",
+            limit,
         )
 
     # ------------------------------------------------------------ tool changes

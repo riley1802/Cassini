@@ -22,6 +22,7 @@ def test_registry_lists_tools_and_validates_every_schema():
         "add_schedule_item",
         "move_schedule_item",
         "save_memory",
+        "log_problem",
     } <= set(names)
     assert len(names) == len(set(names))
 
@@ -373,6 +374,46 @@ async def test_save_memory_is_searchable_and_undoable(poly_stack):
         assert (await recv(ws))["type"] == "tool.undone"
         assert await poly_stack.hub.store.search("orange", kind="memories") == []
         assert await poly_stack.hub.store.list_memories() == []
+
+
+async def test_log_problem_stores_waiting_and_asks_fix_tonight(poly_stack):
+    poly_stack.hub.s.warm_on_sign_in = False
+    async with signed_in(poly_stack) as ws:
+        poly_stack.flint.turns = [
+            {
+                "think": [],
+                "answer": [],
+                "tool_calls": [{
+                    "id": "c_prob",
+                    "type": "function",
+                    "function": {"name": "log_problem", "arguments": json.dumps({"complaint": "Voice transcription drops the last word."})},
+                }],
+            },
+            {"think": [], "answer": ["I logged that complaint."]},
+        ]
+        await send(ws, "Voice keeps dropping the last word", mode="flint")
+        ack = await recv(ws)
+        events = await until(ws, lambda e: e["type"] == "chat.reply")
+
+    reply = events[-1]
+    assert "Want me to fix this tonight?" in reply["text"]
+    deltas = "".join(e["text"] for e in events if e["type"] == "chat.delta")
+    assert deltas == reply["text"]
+    assert len(reply["changes"]) == 1
+    assert reply["changes"][0]["kind"] == "problem.add"
+
+    problems = await poly_stack.hub.store.list_problems()
+    assert len(problems) == 1
+    assert problems[0]["complaint"] == "Voice transcription drops the last word."
+    assert problems[0]["status"] == "waiting"
+    assert str(problems[0]["message_id"]) == ack["message_id"]
+
+    # Undo removes the problem entry.
+    async with signed_in(poly_stack) as ws:
+        await ws.send(json.dumps({"type": "tool.undo", "id": reply["changes"][0]["id"]}))
+        assert (await recv(ws))["type"] == "tool.undone"
+    assert await poly_stack.hub.store.list_problems() == []
+
 
 
 

@@ -542,6 +542,11 @@ class Hub:
             await self.broadcast({"type": "chat.error", "message_id": str(mid),
                                   "chat_id": str(chat_id), "text": str(e)})
             return
+        for prompt in ctx.prompts:
+            if prompt.lower() not in answer.lower():
+                extra = f"\n\n{prompt}"
+                await emit("delta", text=extra)
+                answer = f"{answer}{extra}"
         rid = await self.store.add_message(chat_id, "flint", answer, reply_to=mid, message_id=reply_id)
         if speech:
             speech.close()
