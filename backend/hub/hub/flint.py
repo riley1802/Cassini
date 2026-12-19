@@ -25,6 +25,15 @@ Jobs are served one at a time, chats before background work; a background
 job that is already running finishes first. No max_tokens is sent: Flint's
 thinking alone ran from 215 to over 1,000 tokens on one short question.
 
+Because the line is single, one job that never finishes holds every chat
+behind it (Dec 18 2026: a stream from Minty went quiet without closing, the
+hub waited out a 600 s read timeout, and two later messages sat at "Queued,
+you're next" for about ten minutes). So each job is bounded: the stream may
+be silent for at most stall_timeout seconds, a chat may run at most
+job_timeout seconds in all, and a tool may run at most tool_timeout seconds.
+Past any of those the job fails with a message saying which, and the next
+job starts.
+
 Warm-up (Riley's pick Dec 15 2026, "Warm on app open"): when the app signs
 in, the hub asks for Auto's model as background work, so the ~15 s load
 happens while he types. It is only asked for when nothing is loaded, so it
@@ -36,9 +45,12 @@ and at most once a minute. A chat that waits behind a warm-up sees
 import asyncio
 import itertools
 import json
+import logging
 import time
 
 import httpx
+
+log = logging.getLogger("jarvis.flint")
 
 CHAT, BACKGROUND = 0, 1
 MAX_TOOL_ROUNDS = 5
@@ -50,10 +62,15 @@ class FlintError(Exception):
 
 class Flint:
     def __init__(self, base_url, api_key=None, *, start_timeout=30.0, poll=0.25, client=None,
-                 warm_gap=60.0):
+                 warm_gap=60.0, stall_timeout=120.0, job_timeout=600.0, tool_timeout=90.0):
         self.base = base_url.rstrip("/")
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.start_timeout = start_timeout
+        # Longest the model's stream may say nothing (including the wait for its first byte, which
+        # covers a model load); longest a chat may run in all (None: no limit); longest one tool runs.
+        self.stall_timeout = stall_timeout
+        self.job_timeout = job_timeout
+        self.tool_timeout = tool_timeout
         self.poll = poll
         self.http = client or httpx.AsyncClient(timeout=httpx.Timeout(5.0, read=600.0), trust_env=False)
         self.state = "unknown"
@@ -191,17 +208,35 @@ class Flint:
                 await self._wake.wait()
             _, _, job = self._queue.pop(0)
             self._busy = job
+            started = time.monotonic()
             await self._announce_queue()
             try:
                 if job.get("warm"):
                     text = await self._load(job["model"])
                 else:
-                    text = await self._answer(
+                    answer = self._answer(
                         job["messages"], job["emit"], job.get("model"),
                         job.get("tools"), job.get("run_tool"),
                     )
+                    # Background work (the night run, the plan refine) has its own limits.
+                    limit = self.job_timeout if job["priority"] == CHAT else None
+                    text = await asyncio.wait_for(answer, limit)
                 job["future"].set_result(text)
+            except asyncio.TimeoutError:
+                log.warning("flint chat stopped after %.0f s (limit %s s)", time.monotonic() - started, self.job_timeout)
+                if not job["future"].done():
+                    job["future"].set_exception(FlintError(
+                        f"Flint took longer than {self.job_timeout:g} s to answer, so I stopped it. "
+                        "Try again, or another mode."))
+            except httpx.ReadTimeout:
+                log.warning("flint stream silent for %s s; job stopped after %.0f s",
+                            self.stall_timeout, time.monotonic() - started)
+                if not job["future"].done():
+                    job["future"].set_exception(FlintError(
+                        f"Flint went quiet: nothing came from Minty for {self.stall_timeout:g} s, so I "
+                        "stopped waiting. Try again, or another mode."))
             except Exception as e:  # noqa: BLE001 - every failure goes back to the asker
+                log.warning("flint job failed after %.0f s: %r", time.monotonic() - started, e)
                 if not job["future"].done():
                     job["future"].set_exception(e if isinstance(e, FlintError) else FlintError(f"Flint failed: {e}"))
             finally:
@@ -258,8 +293,11 @@ class Flint:
         phase = None
         parts = []
         calls = {}
+        # The read timeout is the longest the stream may say nothing, starting with the wait for
+        # the first byte (the client's own 600 s is for the other, long calls).
+        quiet = httpx.Timeout(5.0, read=self.stall_timeout)
         async with self.http.stream(
-            "POST", f"{self.base}/v1/chat/completions", json=body, headers=self.headers
+            "POST", f"{self.base}/v1/chat/completions", json=body, headers=self.headers, timeout=quiet
         ) as r:
             if r.status_code != 200:
                 detail = (await r.aread()).decode(errors="replace")[:300]
@@ -366,7 +404,12 @@ class Flint:
                         except ValueError as e:
                             result = json.dumps({"error": f"invalid arguments: {e}"})
                         else:
-                            result = await run_tool(fn["name"], args)
+                            try:
+                                result = await asyncio.wait_for(run_tool(fn["name"], args), self.tool_timeout)
+                            except asyncio.TimeoutError:
+                                log.warning("flint tool %s timed out after %s s", fn["name"], self.tool_timeout)
+                                result = json.dumps({"error": f"tool {fn['name']} took longer than "
+                                                              f"{self.tool_timeout:g} s and was stopped"})
                         conversation.append({
                             "role": "tool",
                             "tool_call_id": tc["id"],

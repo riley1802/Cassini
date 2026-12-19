@@ -57,6 +57,11 @@ class Settings:
         key_file = env.get("JARVIS_FLINT_KEY_FILE")
         self.flint_key = Path(key_file).read_text().strip() if key_file else None
         self.flint_start_timeout = float(env.get("JARVIS_FLINT_START_TIMEOUT", "30"))
+        # One job must not hold the whole chat line (see hub/flint.py): the longest Minty's stream may
+        # say nothing, the longest a chat may run, and the longest one tool may run, in seconds.
+        self.flint_stall_seconds = float(env.get("JARVIS_FLINT_STALL_SECONDS", "120"))
+        self.flint_job_seconds = float(env.get("JARVIS_FLINT_JOB_SECONDS", "600"))
+        self.flint_tool_seconds = float(env.get("JARVIS_FLINT_TOOL_SECONDS", "90"))
         # Which phone model answers when Auto's router picks the phone.
         self.auto_phone_model = env.get("JARVIS_AUTO_PHONE_MODEL", "fast")
         self.flint_watch_every = float(env.get("JARVIS_FLINT_WATCH_EVERY", "5"))
@@ -146,6 +151,9 @@ class Hub:
             self.s.flint_key,
             start_timeout=self.s.flint_start_timeout,
             client=self.http,
+            stall_timeout=self.s.flint_stall_seconds,
+            job_timeout=self.s.flint_job_seconds,
+            tool_timeout=self.s.flint_tool_seconds,
         )
         self.flint.on_state(lambda st: self.broadcast({"type": "flint.state", "state": st}))
         self.flint.start()
