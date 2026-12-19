@@ -269,7 +269,9 @@ async def write_card(hub, day, hour, spec, now_utc):
         summary=parsed["summary"],
         source_items=[source],
         notable=parsed["notable"],
+        score=parsed["score"],
     )
+    await maybe_popup(hub, row, now_utc)
     try:
         if pick.get("id"):
             await client.mark_read([pick["id"]])
@@ -295,7 +297,8 @@ async def _ask_card_json(hub, spec, candidates):
         "with keys pick_index (integer index from the list), title (at most 70 characters), "
         "summary (2-3 plain sentences, no hype, saying why it matters to someone who "
         f"self-hosts, games, or follows local AI as fits the topic '{spec['topic']}'), "
-        "notable (true or false).\n\n"
+        "notable (true or false), "
+        "score (integer 1 to 10 for how much Riley would want to see this card right away).\n\n"
         + "\n\n".join(lines)
     )
     messages = [
@@ -347,6 +350,7 @@ def parse_card_json(text, n_items):
     title = data.get("title")
     summary = data.get("summary")
     notable = data.get("notable")
+    score = data.get("score")
     if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < n_items:
         return None
     if not isinstance(title, str) or not title.strip() or len(title.strip()) > TITLE_MAX:
@@ -355,12 +359,39 @@ def parse_card_json(text, n_items):
         return None
     if not isinstance(notable, bool):
         return None
+    if isinstance(score, bool) or not isinstance(score, int) or not 1 <= score <= 10:
+        return None
     return {
         "pick_index": idx,
         "title": title.strip(),
         "summary": summary.strip(),
         "notable": notable,
+        "score": score,
     }
+
+
+POPUP_MIN_SCORE = 9
+
+
+async def maybe_popup(hub, row, now_utc):
+    """Pop up at most one card per America/Chicago calendar day, and only if score >= 9."""
+    score = row["score"]
+    if score is None or score < POPUP_MIN_SCORE:
+        return None
+    day = now_utc.astimezone(db.HEALTH_TZ).date()
+    claimed = await hub.store.claim_card_popup(day, row["id"], now_utc)
+    if claimed is None:
+        return None
+    event = {
+        "type": "cards.popup",
+        "id": str(row["id"]),
+        "title": row["title"],
+        "summary": row["summary"],
+        "score": score,
+    }
+    if hasattr(hub, "broadcast"):
+        await hub.broadcast(event)
+    return event
 
 
 async def deep_page(hub, card_id):

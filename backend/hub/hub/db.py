@@ -374,6 +374,16 @@ MIGRATIONS = [
     CREATE INDEX cards_active ON cards (created_at DESC) WHERE status = 'active';
     CREATE INDEX cards_archived ON cards (archived_at DESC, created_at DESC) WHERE status = 'archived';
     """,
+    # 14: card pop-up score and one pop-up per local day (Riley's pick, Dec 19 2026).
+    """
+    ALTER TABLE cards
+        ADD COLUMN score int CHECK (score IS NULL OR (score >= 1 AND score <= 10));
+    CREATE TABLE card_popups (
+        day        date PRIMARY KEY,
+        card_id    uuid NOT NULL REFERENCES cards (id),
+        popped_at  timestamptz NOT NULL DEFAULT now()
+    );
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
@@ -1556,18 +1566,39 @@ class Store:
 
     _CARD_COLS = (
         "id, day, slot_hour, slot_label, topic, status, title, summary, source_items,"
-        " deep_page, deep_page_at, notable, popped_at, created_at, archived_at"
+        " deep_page, deep_page_at, notable, score, popped_at, created_at, archived_at"
     )
 
     async def add_card(self, *, day, slot_hour, slot_label, topic, title, summary,
-                       source_items, notable=False):
+                       source_items, notable=False, score=None):
         return await self.pool.fetchrow(
             f"INSERT INTO cards (id, day, slot_hour, slot_label, topic, status, title,"
-            f" summary, source_items, notable)"
-            f" VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9)"
+            f" summary, source_items, notable, score)"
+            f" VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, $10)"
             f" RETURNING {self._CARD_COLS}",
             uuid.uuid4(), day, slot_hour, slot_label, topic, title, summary,
-            source_items, notable,
+            source_items, notable, score,
+        )
+
+    async def claim_card_popup(self, day, card_id, popped_at):
+        """Records today's one pop-up. Returns the row if this call claimed it, else None."""
+        row = await self.pool.fetchrow(
+            "INSERT INTO card_popups (day, card_id, popped_at) VALUES ($1, $2, $3)"
+            " ON CONFLICT (day) DO NOTHING RETURNING day, card_id, popped_at",
+            day, _uuid(card_id), popped_at,
+        )
+        if row is None:
+            return None
+        await self.pool.execute(
+            "UPDATE cards SET popped_at = $2 WHERE id = $1",
+            _uuid(card_id), popped_at,
+        )
+        return row
+
+    async def card_popup_for_day(self, day):
+        return await self.pool.fetchrow(
+            "SELECT day, card_id, popped_at FROM card_popups WHERE day = $1",
+            day,
         )
 
     async def get_card(self, card_id):
@@ -1730,6 +1761,7 @@ def card_json(r):
         ],
         "deep_page": r["deep_page"],
         "notable": bool(r["notable"]),
+        "score": r["score"],
         "created_at": _iso(r["created_at"]),
         "archived_at": _iso(r["archived_at"]) if r["archived_at"] is not None else None,
     }
