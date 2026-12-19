@@ -7,6 +7,8 @@ import ai.moonshine.voice.Transcriber
 import ai.moonshine.voice.TranscriptEvent
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import java.util.concurrent.Executors
 import java.util.function.Consumer
 
@@ -67,6 +69,20 @@ class MoonshineSpeechToText(private val transcriber: Transcriber) : SpeechToText
         return synchronized(lock) { (done + current.trim()).filter { it.isNotEmpty() }.joinToString(" ") }
     }
 
+    override fun transcribeRecording(samples: ShortArray): String {
+        if (samples.isEmpty()) return ""
+        val floats = FloatArray(samples.size) { samples[it] / 32768f }
+        return runCatching {
+            // On the worker like every other call, so it can't overlap a pass already running.
+            worker.submit<String> {
+                val transcript = transcriber.transcribeWithoutStreaming(floats, SAMPLE_RATE)
+                transcript?.lines.orEmpty()
+                    .mapNotNull { it.text?.trim()?.takeIf { text -> text.isNotEmpty() } }
+                    .joinToString(" ")
+            }.get()
+        }.getOrDefault("")
+    }
+
     override fun cancel() {
         worker.execute { runCatching { transcriber.stop() } }
     }
@@ -104,6 +120,17 @@ class MoonshineFiles(context: Context) : SpeechModelFiles {
         val transcriber = Transcriber()
         transcriber.loadFromFiles(directory(model).absolutePath, model.arch)
         return MoonshineSpeechToText(transcriber)
+    }
+}
+
+/** Mobile data counts as metered; Wi-Fi and ethernet do not. */
+class AndroidDownloadNetwork(context: Context) : DownloadNetwork {
+    private val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+
+    override fun isMetered(): Boolean {
+        val network = manager?.activeNetwork ?: return false
+        val caps = manager.getNetworkCapabilities(network) ?: return false
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 }
 

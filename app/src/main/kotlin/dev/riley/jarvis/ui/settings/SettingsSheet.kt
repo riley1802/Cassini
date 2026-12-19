@@ -54,6 +54,7 @@ private fun speechLine(model: SpeechModel, status: SpeechModelStatus?): String {
         is SpeechModelStatus.Ready -> "$size. On this phone."
         is SpeechModelStatus.Downloading -> "$size. Downloading ${(status.fraction * 100).toInt()}%."
         is SpeechModelStatus.Failed -> "$size. Download failed: ${status.reason}. Tap to try again."
+        is SpeechModelStatus.NeedsApproval -> "$size. Not on Wi-Fi: tap to download it over mobile data."
         else -> "$size. Downloads when you pick it."
     }
 }

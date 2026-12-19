@@ -27,6 +27,8 @@ enum class SpeechModel(
 /** Where one model stands on this phone. */
 sealed interface SpeechModelStatus {
     data object NotDownloaded : SpeechModelStatus
+    /** Not on Wi-Fi: the download waits for Riley to say yes (see [SpeechModels.allowMeteredDownload]). */
+    data class NeedsApproval(val sizeMb: Int) : SpeechModelStatus
     data class Downloading(val fraction: Float) : SpeechModelStatus
     data object Ready : SpeechModelStatus
     data class Failed(val reason: String) : SpeechModelStatus
@@ -40,8 +42,20 @@ interface SpeechToText {
     fun begin(onPartial: (String) -> Unit)
     fun feed(samples: ShortArray)
     fun finish(): String
+    /**
+     * One fresh pass over a whole recording of 16 kHz mono speech, for when the streaming words are
+     * not enough: the model sees complete sentences, so punctuation and capitals come out better.
+     * Blocks, so call it off the main thread. Returns "" if it can't.
+     */
+    fun transcribeRecording(samples: ShortArray): String
     fun cancel()
     fun close()
+}
+
+/** Whether the phone is on a metered connection (mobile data), where a big download should ask first. */
+fun interface DownloadNetwork {
+    /** True only when connected and the connection is metered. With no connection, false: the download just fails. */
+    fun isMetered(): Boolean
 }
 
 /** The model files on disk: whether they are there, and fetching them. */

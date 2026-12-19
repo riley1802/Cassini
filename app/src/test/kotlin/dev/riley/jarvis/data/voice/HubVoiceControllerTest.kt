@@ -227,6 +227,7 @@ class HubVoiceControllerTest {
         override fun begin(onPartial: (String) -> Unit) { this.onPartial = onPartial }
         override fun feed(samples: ShortArray) { fed++ }
         override fun finish() = finalText
+        override fun transcribeRecording(samples: ShortArray) = ""
         override fun cancel() { cancelled = true }
         override fun close() {}
         fun partial(text: String) = onPartial(text)

@@ -3,6 +3,8 @@
 
     <!-- The hub, over the tailnet. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Whether the connection is Wi-Fi or mobile data, to ask before a big model download. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Tap to talk. Asked the first time he taps the orb. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Schedule alerts: the phone notifies at an item's time, set as exact alarms so they come

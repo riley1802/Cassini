@@ -22,7 +22,9 @@ import dev.riley.jarvis.data.VoiceController
 import dev.riley.jarvis.data.WorkspaceRepository
 import dev.riley.jarvis.data.hub.HubChatRepository
 import dev.riley.jarvis.data.hub.HubClient
+import dev.riley.jarvis.data.voice.AndroidDownloadNetwork
 import dev.riley.jarvis.data.voice.AndroidMic
+import dev.riley.jarvis.data.voice.DownloadNetwork
 import dev.riley.jarvis.data.voice.MoonshineFiles
 import dev.riley.jarvis.data.voice.PrefsSelectedSpeechModel
 import dev.riley.jarvis.data.voice.SpeechModels
@@ -76,6 +78,7 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
         files = if (sampleData) FakeSpeechModelFiles() else MoonshineFiles(context),
         store = PrefsSelectedSpeechModel(context.applicationContext.getSharedPreferences("speech", Context.MODE_PRIVATE)),
         scope = appScope,
+        network = if (sampleData) DownloadNetwork { false } else AndroidDownloadNetwork(context),
     )
     val voice: VoiceController = hubChat?.let { repo ->
         HubVoiceController(

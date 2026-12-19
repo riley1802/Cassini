@@ -19,6 +19,7 @@ class SpeechModels(
     private val store: SelectedSpeechModelStore,
     private val scope: CoroutineScope,
     private val work: CoroutineDispatcher = Dispatchers.IO,
+    private val network: DownloadNetwork = DownloadNetwork { false },
 ) {
     private val lock = Any()
     private val _selected = MutableStateFlow(store.load())
@@ -29,9 +30,14 @@ class SpeechModels(
     )
     val status: StateFlow<Map<SpeechModel, SpeechModelStatus>> = _status.asStateFlow()
 
+    private val _asking = MutableStateFlow<SpeechModel?>(null)
+    /** The model whose mobile-data download is waiting on a yes or no, or null. */
+    val asking: StateFlow<SpeechModel?> = _asking.asStateFlow()
+
     private var engine: SpeechToText? = null
     private var engineModel: SpeechModel? = null
     private var preparing: SpeechModel? = null
+    private val allowed = HashSet<SpeechModel>()
 
     /** App start: see what is on disk, and fetch the picked model if it is missing. */
     fun start() {
@@ -59,6 +65,18 @@ class SpeechModels(
         }
     }
 
+    /** Riley said yes to downloading [model] over mobile data. */
+    fun allowMeteredDownload(model: SpeechModel) {
+        synchronized(lock) { allowed += model }
+        _asking.value = null
+        scope.launch(work) { prepare(model) }
+    }
+
+    /** Riley said not now. The model stays not downloaded; picking it again asks again. */
+    fun declineMeteredDownload() {
+        _asking.value = null
+    }
+
     /** The recognizer for the picked model, or null while it is still being fetched or loaded. */
     fun engine(): SpeechToText? = synchronized(lock) {
         if (engineModel == _selected.value) engine else null
@@ -72,6 +90,9 @@ class SpeechModels(
             scope.launch(work) { prepare(model) }
         }
         return when (status) {
+            is SpeechModelStatus.NeedsApproval ->
+                "${model.label} needs a ${status.sizeMb} MB download and you're not on Wi-Fi. Open Settings to allow it."
+
             is SpeechModelStatus.Downloading ->
                 "${model.label} is still downloading (${(status.fraction * 100).toInt()}%)."
             is SpeechModelStatus.Failed ->
@@ -87,6 +108,12 @@ class SpeechModels(
         }
         try {
             if (!files.isPresent(model)) {
+                val approved = synchronized(lock) { model in allowed }
+                if (!approved && network.isMetered()) {
+                    setStatus(model, SpeechModelStatus.NeedsApproval(model.sizeMb))
+                    _asking.value = model
+                    return
+                }
                 setStatus(model, SpeechModelStatus.Downloading(0f))
                 try {
                     files.download(model) { fraction ->

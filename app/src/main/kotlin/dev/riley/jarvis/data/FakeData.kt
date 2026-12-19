@@ -286,6 +286,7 @@ class FakeSpeechModelFiles : SpeechModelFiles {
         override fun begin(onPartial: (String) -> Unit) {}
         override fun feed(samples: ShortArray) {}
         override fun finish() = ""
+        override fun transcribeRecording(samples: ShortArray) = ""
         override fun cancel() {}
         override fun close() {}
     }

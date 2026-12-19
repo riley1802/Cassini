@@ -94,6 +94,61 @@ class SpeechModelsTest {
         assertTrue(seen.contains(SpeechModelStatus.Downloading(0.5f)))
     }
 
+    private fun metered(isMetered: Boolean = true) = SpeechModels(files, store, scope, Dispatchers.Unconfined, DownloadNetwork { isMetered })
+
+    @Test fun onMobileDataADownloadAsksFirstAndNothingIsFetchedUntilHeSaysYes() {
+        val m = metered()
+        m.start()
+        assertEquals(SpeechModelStatus.NeedsApproval(SpeechModel.Small.sizeMb), m.status.value[SpeechModel.Small])
+        assertEquals(SpeechModel.Small, m.asking.value)
+        assertTrue(files.downloaded.isEmpty())
+        assertNull(m.engine())
+        assertTrue(m.notReadyMessage().contains("not on Wi-Fi"))
+        assertTrue(files.downloaded.isEmpty())
+
+        m.allowMeteredDownload(SpeechModel.Small)
+        assertNull(m.asking.value)
+        assertEquals(listOf(SpeechModel.Small), files.downloaded)
+        assertNotNull(m.engine())
+    }
+
+    @Test fun sayingNotNowLeavesItUndownloadedAndPickingItAgainAsksAgain() {
+        val m = metered()
+        m.start()
+        m.declineMeteredDownload()
+        assertNull(m.asking.value)
+        assertEquals(SpeechModelStatus.NeedsApproval(SpeechModel.Small.sizeMb), m.status.value[SpeechModel.Small])
+        assertTrue(files.downloaded.isEmpty())
+        m.select(SpeechModel.Small)
+        assertEquals(SpeechModel.Small, m.asking.value)
+    }
+
+    @Test fun onWifiItNeverAsks() {
+        val wifi = metered(isMetered = false)
+        wifi.start()
+        assertNull(wifi.asking.value)
+        assertEquals(listOf(SpeechModel.Small), files.downloaded)
+    }
+
+    @Test fun aModelAlreadyOnThePhoneNeverAsksEvenOnMobileData() {
+        files.onDisk += SpeechModel.Small
+        val m = metered()
+        m.start()
+        assertNull(m.asking.value)
+        assertNotNull(m.engine())
+    }
+
+    @Test fun pickingAnotherModelOnMobileDataAsksForThatOne() {
+        files.onDisk += SpeechModel.Small
+        val m = metered()
+        m.start()
+        assertNull(m.asking.value)
+        m.select(SpeechModel.Medium)
+        assertEquals(SpeechModel.Medium, m.asking.value)
+        assertEquals(SpeechModelStatus.NeedsApproval(SpeechModel.Medium.sizeMb), m.status.value[SpeechModel.Medium])
+        assertTrue(files.downloaded.isEmpty())
+    }
+
     private class Loaded(val model: SpeechModel, val recognizer: Recognizer) {
         val closed get() = recognizer.closed
     }
@@ -103,6 +158,7 @@ class SpeechModelsTest {
         override fun begin(onPartial: (String) -> Unit) {}
         override fun feed(samples: ShortArray) {}
         override fun finish() = ""
+        override fun transcribeRecording(samples: ShortArray) = ""
         override fun cancel() {}
         override fun close() { closed = true }
     }
