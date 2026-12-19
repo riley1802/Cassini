@@ -24,7 +24,10 @@ import dev.riley.jarvis.data.hub.HubChatRepository
 import dev.riley.jarvis.data.hub.HubClient
 import dev.riley.jarvis.data.voice.AndroidDownloadNetwork
 import dev.riley.jarvis.data.voice.AndroidMic
+import dev.riley.jarvis.data.voice.DictationController
 import dev.riley.jarvis.data.voice.DownloadNetwork
+import dev.riley.jarvis.data.voice.FakeDictationController
+import dev.riley.jarvis.data.voice.OnDeviceDictation
 import dev.riley.jarvis.data.voice.MoonshineFiles
 import dev.riley.jarvis.data.voice.PrefsSelectedSpeechModel
 import dev.riley.jarvis.data.voice.SpeechModels
@@ -92,6 +95,9 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
             channel = repo::currentVoiceChannelWire,
         )
     } ?: FakeVoiceController(appScope)
+    /** The mic button with no live chat: speech-to-text into the message box. */
+    val dictation: DictationController =
+        if (hubChat != null) OnDeviceDictation(AndroidMic(), speech, appScope) else FakeDictationController()
     val attachments: AttachmentStore = LocalAttachmentStore(context.applicationContext)
 
     /** The phone's own Schedule alerts; none in the on-device UI tests. */

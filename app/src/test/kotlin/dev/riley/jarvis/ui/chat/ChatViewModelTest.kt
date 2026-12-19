@@ -11,6 +11,7 @@ import dev.riley.jarvis.data.ChatRepository
 import dev.riley.jarvis.data.VoiceController
 import dev.riley.jarvis.data.VoiceState
 import dev.riley.jarvis.data.attachments.AttachmentStore
+import dev.riley.jarvis.data.voice.DictationController
 import dev.riley.jarvis.data.attachments.CameraTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +64,83 @@ class ChatViewModelTest {
     private val chat = RecordingChat()
     private val store = RecordingStore()
     // Built on first use, after the rule has swapped in the test Main dispatcher.
-    private val vm by lazy { ChatViewModel(chat, StubVoice(), store) }
+    private val voice = StubVoice()
+    private val dictation = RecordingDictation()
+    private val vm by lazy { ChatViewModel(chat, voice, store, dictation = dictation) }
+
+    private class RecordingDictation : DictationController {
+        private val on = MutableStateFlow(false)
+        override val active: StateFlow<Boolean> = on
+        override val errors = kotlinx.coroutines.flow.emptyFlow<String>()
+        var onText: (String) -> Unit = {}
+        var cancels = 0
+        var finalText = ""
+        override fun start(onText: (String) -> Unit): Boolean {
+            this.onText = onText
+            on.value = true
+            return true
+        }
+        override fun stop(onFinal: (String) -> Unit) {
+            on.value = false
+            onFinal(finalText)
+        }
+        override fun cancel() {
+            if (on.value) cancels++
+            on.value = false
+        }
+    }
+
+    @Test fun `the mic button dictates into the box after what is already there, then stops`() {
+        vm.onDraftChange("Remind me to")
+        vm.toggleDictation()
+        assertTrue(vm.dictating.value)
+        dictation.onText("call the")
+        assertEquals("Remind me to call the", vm.draft.value)
+        dictation.onText("call the dentist")
+        assertEquals("Remind me to call the dentist", vm.draft.value)
+        dictation.finalText = "call the dentist tomorrow."
+        vm.toggleDictation()
+        assertFalse(vm.dictating.value)
+        assertEquals("Remind me to call the dentist tomorrow.", vm.draft.value)
+        // Nothing was sent: dictation only fills the box.
+        assertTrue(chat.sent.isEmpty())
+    }
+
+    @Test fun `dictating into an empty box starts with the words and no stray space`() {
+        vm.toggleDictation()
+        dictation.onText("hello")
+        assertEquals("hello", vm.draft.value)
+    }
+
+    @Test fun `typing or sending stops dictation and keeps the box`() {
+        vm.toggleDictation()
+        dictation.onText("hello there")
+        vm.onDraftChange("hello there friend")
+        assertFalse(vm.dictating.value)
+        assertEquals("hello there friend", vm.draft.value)
+
+        vm.toggleDictation()
+        dictation.onText("more")
+        assertTrue(vm.send())
+        assertFalse(vm.dictating.value)
+        assertEquals("hello there friend more", chat.sent.last().first)
+    }
+
+    @Test fun `starting a live chat stops dictation, and in a live chat the mic button does not dictate`() {
+        vm.toggleDictation()
+        vm.startVoice()
+        assertFalse(vm.dictating.value)
+        assertTrue(vm.voiceState.value.active)
+        vm.toggleDictation()
+        assertFalse(vm.dictating.value)
+    }
+
+    @Test fun `joinSpoken puts one space between the box and the words`() {
+        assertEquals("a b", joinSpoken("a", "b"))
+        assertEquals("a b", joinSpoken("a   ", "  b "))
+        assertEquals("b", joinSpoken("", "b"))
+        assertEquals("a", joinSpoken("a", "   "))
+    }
 
     @Test fun `empty draft is not sent`() {
         vm.onDraftChange("   ")

@@ -10,6 +10,8 @@ import dev.riley.jarvis.data.ChatMessage
 import dev.riley.jarvis.data.ChatMode
 import dev.riley.jarvis.data.ChatRepository
 import dev.riley.jarvis.data.VoiceController
+import dev.riley.jarvis.data.voice.DictationController
+import dev.riley.jarvis.data.voice.FakeDictationController
 import dev.riley.jarvis.data.VoiceState
 import dev.riley.jarvis.data.attachments.AttachmentStore
 import dev.riley.jarvis.data.attachments.CameraTarget
@@ -32,6 +34,7 @@ class ChatViewModel(
     private val voice: VoiceController,
     private val store: AttachmentStore,
     initialChannelId: Long = Channel.EVERYTHING_ID,
+    private val dictation: DictationController = FakeDictationController(),
 ) : ViewModel() {
     private val _channelId = MutableStateFlow(initialChannelId)
     /** The channel the chat screen shows and sends to. */
@@ -42,6 +45,10 @@ class ChatViewModel(
         combine(chat.messages, _channelId) { all, id -> all.filter { it.channelId == id } }
             .stateIn(viewModelScope, SharingStarted.Eagerly, chat.messages.value.filter { it.channelId == _channelId.value })
     val voiceState: StateFlow<VoiceState> = voice.state
+
+    /** The mic button is on and the words he says are going into the message box. */
+    val dictating: StateFlow<Boolean> = dictation.active
+    private var dictationBase = ""
 
     /** The chat's switch (Auto, Fast, Smart, Flint). */
     val mode: StateFlow<ChatMode> = chat.mode
@@ -66,6 +73,9 @@ class ChatViewModel(
             voice.errors.collect { _error.value = it }
         }
         viewModelScope.launch {
+            dictation.errors.collect { _error.value = it }
+        }
+        viewModelScope.launch {
             chat.errors.collect { _error.value = it }
         }
     }
@@ -77,6 +87,8 @@ class ChatViewModel(
     }
 
     fun onDraftChange(text: String) {
+        // Typing takes over from the microphone: it stops, and what he typed stays.
+        dictation.cancel()
         _draft.value = text
     }
 
@@ -89,6 +101,7 @@ class ChatViewModel(
 
     /** Sends text and attachments together; returns whether anything was sent. */
     fun send(): Boolean {
+        dictation.cancel()
         val text = _draft.value.trim()
         val files = _pending.value
         if (text.isEmpty() && files.isEmpty()) {
@@ -150,15 +163,38 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * The mic button with no live chat: speech-to-text into the message box, on and off. In live
+     * chat the same button mutes instead (see [toggleMute]), so this does nothing then.
+     */
+    fun toggleDictation() {
+        if (dictation.active.value) {
+            dictation.stop { text -> _draft.value = joinSpoken(dictationBase, text) }
+            return
+        }
+        if (voice.state.value.active) return
+        dictationBase = _draft.value
+        dictation.start { text -> _draft.value = joinSpoken(dictationBase, text) }
+    }
+
     fun startVoice() {
+        dictation.cancel()
         chat.setVoiceChannel(_channelId.value)
         voice.start()
     }
     fun onOrb() {
+        dictation.cancel()
         chat.setVoiceChannel(_channelId.value)
         voice.onOrb()
     }
     fun micRefused() = voice.micRefused()
     fun endVoice() = voice.end()
     fun toggleMute() = voice.toggleMute()
+}
+
+/** What was already in the box, then what he said, with one space between them. */
+internal fun joinSpoken(base: String, spoken: String): String {
+    val said = spoken.trim()
+    if (said.isEmpty()) return base
+    return if (base.isBlank()) said else base.trimEnd() + " " + said
 }
