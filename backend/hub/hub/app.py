@@ -25,12 +25,14 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
+from . import cards
 from . import db
 from . import health_checkins
 from . import health_plan
 from . import prompts
 from . import tools
 from . import tools_health
+from .freshrss import FreshRSS
 from .auth import Auth, Challenge, Fail
 from .dreaming import Dreamer, default_minty_status_url
 from .flint import CHAT, Flint, FlintError
@@ -106,6 +108,14 @@ class Settings:
         self.health_meal_gap_hours = float(meal_gap) if meal_gap else None
         self.health_water_gap_hours = float(water_gap) if water_gap else None
         self.health_checkin_watch_every = float(env.get("JARVIS_HEALTH_CHECKIN_WATCH_EVERY", "300"))
+        # FreshRSS (Cards and feed tools). Password file unset: cards and tools
+        # report "FreshRSS not set up" and do nothing else. The password is read
+        # from the file at use time and never logged.
+        self.freshrss_url = env.get("JARVIS_FRESHRSS_URL", "http://127.0.0.1:8095/api/greader.php")
+        self.freshrss_user = env.get("JARVIS_FRESHRSS_USER", "admin")
+        self.freshrss_password_file = env.get("JARVIS_FRESHRSS_PASSWORD_FILE") or None
+        self.cards_model = env.get("JARVIS_CARDS_MODEL") or self.mode_models.get("auto") or self.mode_models.get("fast")
+        self.cards_watch_every = float(env.get("JARVIS_CARDS_WATCH_EVERY", "60"))
 
 
 class Conn:
@@ -136,10 +146,15 @@ class Hub:
         self.is_gaming = None
         self.dreamer = Dreamer(self)
         self.health_checkins = health_checkins.CheckinWatcher(self)
+        self.freshrss = None
+        self.cards = cards.CardWatcher(self)
 
     async def startup(self):
         # trust_env=False: only loopback and tailnet addresses, never a proxy.
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, read=600.0), trust_env=False)
+        self.freshrss = FreshRSS(
+            self.s.freshrss_url, self.s.freshrss_user, self.s.freshrss_password_file, self.http
+        )
         self.store = db.Store(await db.connect(self.s.db_dsn))
         if await self.store.get_cassini_file("soul.md") is None:
             await self.store.set_cassini_file(
@@ -167,6 +182,8 @@ class Hub:
             self.s.health_meal_gap_hours is not None or self.s.health_water_gap_hours is not None
         ):
             self._spawn(self.health_checkins.watch())
+        if self.s.cards_watch_every > 0:
+            self._spawn(self.cards.watch())
         self.started = time.time()
 
     async def shutdown(self):
@@ -351,6 +368,14 @@ class Hub:
             await self.health_log_add(ws, msg)
         elif kind == "health.meds.get":
             await self.health_meds_get(ws, msg)
+        elif kind == "cards.list":
+            await self.cards_list(ws)
+        elif kind == "cards.archive":
+            await self.cards_archive(msg)
+        elif kind == "cards.archived":
+            await self.cards_archived(ws, msg)
+        elif kind == "cards.deep":
+            await self.cards_deep(ws, msg)
         else:
             raise BadRequest(f"unknown message type {kind!r}")
 
@@ -682,6 +707,89 @@ class Hub:
         if kind == "meal":
             await health_plan.trigger_day_replan(self, on_date)
         await self.broadcast(await self._health_day_payload(on_date))
+
+    def _freshrss_state(self):
+        if self.freshrss is None or not self.freshrss.configured():
+            return "not_set_up"
+        return "ok"
+
+    async def cards_list(self, ws):
+        rows = await self.store.list_active_cards()
+        await ws.send_json({
+            "type": "cards",
+            "items": [db.card_json(r) for r in rows],
+            "freshrss": self._freshrss_state(),
+        })
+
+    async def cards_archive(self, msg):
+        try:
+            row = await self.store.archive_card(msg.get("id"))
+        except ValueError:
+            raise BadRequest("id is not a card id") from None
+        if row is None:
+            raise BadRequest("That card is gone.")
+        await self.broadcast({"type": "cards.changed", "card": db.card_json(row)})
+
+    async def cards_archived(self, ws, msg):
+        limit = msg.get("limit", 20)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+            raise BadRequest("limit must be a whole number from 1 to 50")
+        before = None
+        if msg.get("before") is not None:
+            before = _history_cursor(msg.get("before"))
+            if before is None:
+                raise BadRequest("before must be a time, or the next of an earlier page")
+        rows = await self.store.list_archived_cards(before=before, limit=limit)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        nxt = None
+        if more and rows:
+            last = rows[-1]
+            nxt = f"{last['archived_at'].isoformat()}|{last['id']}"
+        await ws.send_json({
+            "type": "cards.archive",
+            "items": [db.card_json(r) for r in rows],
+            "next": nxt,
+        })
+
+    async def cards_deep(self, ws, msg):
+        card_id = msg.get("id")
+        try:
+            row = await self.store.get_card(card_id)
+        except ValueError:
+            raise BadRequest("id is not a card id") from None
+        if row is None:
+            raise BadRequest("That card is gone.")
+        await ws.send_json({"type": "cards.deep.progress", "id": str(row["id"]), "stage": "writing"})
+        try:
+            result = await cards.deep_page(self, row["id"])
+        except cards._DeepError as e:
+            await ws.send_json({
+                "type": "cards.deep",
+                "id": str(row["id"]),
+                "markdown": None,
+                "error": str(e),
+            })
+            return
+        except Exception as e:  # noqa: BLE001
+            await ws.send_json({
+                "type": "cards.deep",
+                "id": str(row["id"]),
+                "markdown": None,
+                "error": str(e),
+            })
+            return
+        markdown = result["deep_page"]
+        ephemeral = isinstance(result, dict) and bool(result.get("_ephemeral"))
+        payload = {
+            "type": "cards.deep",
+            "id": str(row["id"]),
+            "markdown": markdown,
+            "cached": bool(row["deep_page"]) and not ephemeral,
+        }
+        if ephemeral:
+            payload["gaming"] = True
+        await ws.send_json(payload)
 
     async def chat_send(self, ws, msg, from_voice=False):
         text = msg.get("text")
