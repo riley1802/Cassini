@@ -2,11 +2,10 @@ package dev.riley.jarvis.data.voice
 
 import kotlin.math.sqrt
 
-/** 16 kHz mono. One Opus frame is 20 ms, which is 320 samples. */
+/** 16 kHz mono. A mic frame is 20 ms, which is 320 samples. */
 const val SAMPLE_RATE = 16_000
 const val FRAME_MS = 20
 const val FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS / 1000
-const val BIT_RATE = 24_000
 
 /**
  * How long the mic must stay under [SILENCE_RMS] before the turn ends by itself.

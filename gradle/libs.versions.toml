@@ -20,6 +20,8 @@ okhttp = "5.3.2"
 credentials = "1.5.0"
 healthConnect = "1.1.0"
 orgJson = "20250517"
+# On-device speech-to-text (Moonshine v2 streaming models). The library downloads the model files itself.
+moonshine = "0.1.6"
 
 [libraries]
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "compose" }
@@ -43,6 +45,7 @@ androidx-credentials = { module = "androidx.credentials:credentials", version.re
 androidx-credentials-play = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 androidx-health-connect = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
+moonshine-voice = { module = "ai.moonshine:moonshine-voice", version.ref = "moonshine" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

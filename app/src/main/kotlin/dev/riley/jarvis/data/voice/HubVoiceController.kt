@@ -11,7 +11,9 @@ import dev.riley.jarvis.data.hub.HubIn
 import dev.riley.jarvis.data.hub.HubLink
 import dev.riley.jarvis.data.hub.HubOut
 import dev.riley.jarvis.data.monotonicMillis
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -23,9 +25,11 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * Tap to talk. The orb starts a turn, each Opus packet goes to the hub as a
- * binary frame, and 3 s of quiet (or another tap) ends it. If the socket
- * drops, the packets stay until the app is signed in again and go as voice.clip.
+ * Tap to talk. The orb starts a turn and the mic's speech goes to the phone's own speech-to-text
+ * (Moonshine, see [SpeechModels]), which shows the words as they come. 3 s of quiet (or another tap)
+ * ends the turn; the final text goes to the hub as `voice.text`, and the hub answers and speaks the
+ * reply back. No audio leaves the phone. If the hub can't be reached when the turn ends, the text
+ * waits until the app is signed in again.
  */
 class HubVoiceController(
     private val hub: HubClient,
@@ -34,6 +38,8 @@ class HubVoiceController(
     private val mode: () -> ChatMode,
     private val mic: MicCapture,
     private val player: SayPlayer,
+    private val speech: SpeechModels,
+    private val work: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val channel: () -> String? = { null },
 ) : VoiceController {
@@ -45,25 +51,20 @@ class HubVoiceController(
 
     private val silence = SilenceWatch()
     private val queue = SayQueue()
-    private val packetLock = Any()
-    private val packets = ArrayList<ByteArray>()
     private var clientId: String? = null
     private var userMessageId: String? = null
-    @Volatile private var streamBroken = false
-    private var pendingClip = false
+    private var recognizer: SpeechToText? = null
+    @Volatile private var pendingText: String? = null
     private var playing = false
     @Volatile private var listening = false
 
     init {
         scope.launch { hub.frames.collect(::onFrame) }
         scope.launch {
-            hub.link.collect { link ->
-                if (link is HubLink.Offline && listening) streamBroken = true
-                if (link is HubLink.Online) trySendClip()
-            }
+            hub.link.collect { link -> if (link is HubLink.Online) trySendText() }
         }
         scope.launch {
-            hub.auth.collect { if (it is HubAuth.SignedIn) trySendClip() }
+            hub.auth.collect { if (it is HubAuth.SignedIn) trySendText() }
         }
     }
 
@@ -104,16 +105,18 @@ class HubVoiceController(
             _errors.tryEmit("Sign in first.")
             return
         }
+        val engine = speech.engine()
+        if (engine == null) {
+            _errors.tryEmit(speech.notReadyMessage())
+            return
+        }
         stopPlayback()
         clientId = UUID.randomUUID().toString()
         userMessageId = null
-        synchronized(packetLock) { packets.clear() }
-        streamBroken = hub.link.value !is HubLink.Online
-        pendingClip = false
+        pendingText = null
         silence.reset()
-        val id = clientId ?: return
-        if (!hub.send(HubOut.VoiceStart(id, chatId(), mode(), channel()))) streamBroken = true
-        Log.i(TAG, "voice.start sent")
+        recognizer = engine
+        engine.begin { text -> _state.update { it.copy(partial = text) } }
         listening = true
         _state.value = VoiceState(
             active = true,
@@ -122,20 +125,14 @@ class HubVoiceController(
             partial = "",
             micOff = false,
         )
-        mic.start(
-            onPcm = { samples ->
-                val level = rms(samples)
-                _state.update { it.copy(level = micLevel(level)) }
-                if (listening && silence.heard(level, now())) scope.launch { endListening() }
-            },
-            onPacket = { packet ->
-                synchronized(packetLock) { packets.add(packet) }
-                if (!streamBroken) {
-                    if (hub.sendBytes(packet)) Log.i(TAG, "Opus packet sent")
-                    else streamBroken = true
-                }
-            },
-        )
+        mic.start { samples ->
+            val level = rms(samples)
+            _state.update { it.copy(level = micLevel(level)) }
+            if (listening) {
+                engine.feed(samples)
+                if (silence.heard(level, now())) scope.launch { endListening() }
+            }
+        }
     }
 
     private fun endListening() {
@@ -143,51 +140,40 @@ class HubVoiceController(
         listening = false
         mic.stop()
         _state.update { it.copy(phase = VoicePhase.Thinking, level = 0f) }
-        val id = clientId ?: return
-        if (streamBroken || hub.link.value !is HubLink.Online) {
-            pendingClip = true
-            trySendClip()
-        } else if (hub.send(HubOut.VoiceStop(id))) {
-            Log.i(TAG, "voice.stop sent")
-        } else {
-            streamBroken = true
-            pendingClip = true
-            trySendClip()
+        val engine = recognizer ?: return
+        scope.launch(work) {
+            val text = runCatching { engine.finish() }.getOrElse {
+                Log.w(TAG, "speech-to-text failed", it)
+                _errors.tryEmit("Speech-to-text failed. Try again.")
+                goIdle()
+                return@launch
+            }.trim()
+            if (text.isEmpty()) {
+                _errors.tryEmit("I didn't hear anything.")
+                goIdle()
+                return@launch
+            }
+            Log.i(TAG, "speech-to-text done")
+            pendingText = text
+            _state.update { it.copy(partial = null) }
+            trySendText()
         }
     }
 
-    private fun trySendClip() {
-        if (!pendingClip) return
+    private fun trySendText() {
+        val text = pendingText ?: return
         if (hub.auth.value !is HubAuth.SignedIn) return
         if (hub.link.value !is HubLink.Online) return
         val id = clientId ?: return
-        val clip = synchronized(packetLock) { packets.toList() }
-        if (clip.isEmpty()) {
-            pendingClip = false
-            _errors.tryEmit("I didn't hear anything.")
-            goIdle()
-            return
-        }
-        if (hub.send(HubOut.VoiceClip(id, chatId(), mode(), clip, channel()))) {
-            Log.i(TAG, "voice.clip sent")
-            pendingClip = false
+        if (hub.send(HubOut.VoiceText(id, text, chatId(), mode(), channel()))) {
+            Log.i(TAG, "voice.text sent")
+            pendingText = null
         }
     }
 
     private fun onFrame(frame: HubIn) {
         val id = clientId
         when (frame) {
-            is HubIn.VoicePartial -> if (frame.clientId == id) {
-                Log.i(TAG, "voice.partial received")
-                _state.update { it.copy(partial = frame.text) }
-            }
-            is HubIn.VoiceFinal -> if (frame.clientId == id) {
-                Log.i(TAG, "voice.final received")
-                synchronized(packetLock) { packets.clear() }
-                pendingClip = false
-                streamBroken = false
-                _state.update { it.copy(partial = null) }
-            }
             is HubIn.ChatAck -> if (frame.clientId == id) userMessageId = frame.messageId
             is HubIn.VoiceSay -> {
                 // A new turn already has the mic. Late audio from the old reply is dropped.
@@ -201,6 +187,7 @@ class HubVoiceController(
                 if (frame.reason != "tts_down") {
                     listening = false
                     mic.stop()
+                    recognizer?.cancel()
                     stopPlayback()
                     goIdle()
                 }

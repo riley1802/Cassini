@@ -237,6 +237,7 @@ that turn's Opus packets, in order. They are the raw packets (no Ogg),
 | `voice.start` | `client_id`, optional `chat_id`, optional `mode`, optional `channel` (`"everything"` default, or `"health"`) | starts a turn. This connection becomes the voice device |
 | `voice.stop` | `client_id` | he tapped again, or about 3 s of silence on the phone |
 | `voice.clip` | `client_id`, optional `chat_id`, optional `mode`, optional `channel` (`"everything"` default, or `"health"`), `packets` (list of base64 Opus packets, the whole turn) | sent after a dropped stream, on reconnect, instead of the stream. This connection becomes the voice device |
+| `voice.text` | `client_id`, `text`, optional `chat_id`, optional `mode`, optional `channel` (`"everything"` default, or `"health"`) | a turn the phone already transcribed itself (on-device speech-to-text). This connection becomes the voice device, and the hub handles `text` like `chat.send` with this `client_id` (same `chat.ack`, routing, duplicate handling), and speaks the reply here. No audio goes to the hub and speech-to-text on the desktop is not used |
 | `voice.hush` | | tapped the orb while it was talking. Stop speaking now |
 
 `client_id` is the same kind of id as `chat.send`: resending a turn with

@@ -330,6 +330,32 @@ class Voice:
         turn.stopping = True
         self._begin(turn, packets=packets)
 
+    async def text(self, conn, msg):
+        """A turn the phone already turned into words (speech-to-text on the phone). It claims the
+        voice device like a streamed turn and is answered the same way: the text reply as usual,
+        and the reply spoken on this device, sentence by sentence."""
+        client_id, chat_id, mode, channel = _turn_fields(msg)
+        text = msg.get("text")
+        if not isinstance(text, str) or not text.strip():
+            _bad("text is empty")
+        if await self._replay_duplicate(conn, client_id, mode, channel):
+            return
+        self.claim(conn)
+        await self._supersede(conn)
+        body = {"type": "chat.send", "client_id": client_id, "text": text.strip()}
+        if chat_id:
+            body["chat_id"] = chat_id
+        if mode:
+            body["mode"] = mode
+        if channel:
+            body["channel"] = channel
+        from .app import BadRequest
+        try:
+            await self.hub.chat_send(conn.ws, body, from_voice=True)
+        except BadRequest as e:
+            await self._send(conn, {"type": "error", "for": "voice.text", "client_id": client_id,
+                                    "text": str(e)})
+
     async def hush(self, _conn):
         """Stop speaking the reply. The text keeps going."""
         for speech in list(self.speeches):

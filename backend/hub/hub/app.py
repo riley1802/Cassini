@@ -312,6 +312,8 @@ class Hub:
             await self.voice.stop(conn, msg)
         elif kind == "voice.clip":
             await self.voice.clip(conn, msg)
+        elif kind == "voice.text":
+            await self.voice.text(conn, msg)
         elif kind == "voice.hush":
             await self.voice.hush(conn)
         elif kind == "chat.history":

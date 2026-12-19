@@ -506,41 +506,24 @@ sealed interface HubOut {
         override val type = "ping"
         override fun fields(o: JSONObject) { o.put("t", t) }
     }
-    data class VoiceStart(
+    /**
+     * A turn the phone already transcribed itself (speech-to-text on the phone). The hub answers it
+     * like a typed message and speaks the reply back on this device.
+     */
+    data class VoiceText(
         val clientId: String,
+        val text: String,
         val chatId: String?,
         val mode: ChatMode?,
         val channel: String? = null,
     ) : HubOut {
-        override val type = "voice.start"
+        override val type = "voice.text"
         override fun fields(o: JSONObject) {
             o.put("client_id", clientId)
+            o.put("text", text)
             if (chatId != null) o.put("chat_id", chatId)
             if (mode != null) o.put("mode", mode.wire)
             if (channel != null) o.put("channel", channel)
-        }
-    }
-    data class VoiceStop(val clientId: String) : HubOut {
-        override val type = "voice.stop"
-        override fun fields(o: JSONObject) { o.put("client_id", clientId) }
-    }
-    /** The whole turn, after the stream dropped. Packets are raw Opus, sent as base64. */
-    data class VoiceClip(
-        val clientId: String,
-        val chatId: String?,
-        val mode: ChatMode?,
-        val packets: List<ByteArray>,
-        val channel: String? = null,
-    ) : HubOut {
-        override val type = "voice.clip"
-        override fun fields(o: JSONObject) {
-            o.put("client_id", clientId)
-            if (chatId != null) o.put("chat_id", chatId)
-            if (mode != null) o.put("mode", mode.wire)
-            if (channel != null) o.put("channel", channel)
-            val arr = JSONArray()
-            packets.forEach { arr.put(Base64.getEncoder().encodeToString(it)) }
-            o.put("packets", arr)
         }
     }
     data class HealthGet(val date: String? = null) : HubOut {

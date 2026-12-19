@@ -49,7 +49,9 @@ import dev.riley.jarvis.ui.chat.rememberAttachmentPickers
 import dev.riley.jarvis.ui.chat.ChatViewModel
 import dev.riley.jarvis.ui.components.JarvisSheet
 import dev.riley.jarvis.ui.make.MakeScreen
+import dev.riley.jarvis.ui.settings.MeteredDownloadDialog
 import dev.riley.jarvis.ui.settings.SettingsActions
+import dev.riley.jarvis.ui.settings.SpeechPickerState
 import dev.riley.jarvis.ui.settings.SettingsSheetContent
 import dev.riley.jarvis.ui.settings.SettingsViewModel
 import dev.riley.jarvis.ui.schedule.AddScheduleContent
@@ -94,6 +96,9 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
     val voice by chatVm.voiceState.collectAsStateWithLifecycle()
     val settings by settingsVm.settings.collectAsStateWithLifecycle()
     val tasksBadge by tasksVm.needsAttention.collectAsStateWithLifecycle()
+    val speechSelected by graph.speech.selected.collectAsStateWithLifecycle()
+    val speechStatus by graph.speech.status.collectAsStateWithLifecycle()
+    val speechAsking by graph.speech.asking.collectAsStateWithLifecycle()
 
     // Opened from a Schedule alert: straight to that tab, with nothing covering it.
     LaunchedEffect(openTab) {
@@ -185,6 +190,14 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
             }
         }
 
+        // Not on Wi-Fi and a speech model has to download: ask first.
+        speechAsking?.let { model ->
+            MeteredDownloadDialog(
+                model = model,
+                onAllow = { graph.speech.allowMeteredDownload(model) },
+                onDecline = graph.speech::declineMeteredDownload,
+            )
+        }
         val close = { overlay = Overlay.None }
         val pickers = rememberAttachmentPickers(chatVm)
         JarvisSheet(overlay == Overlay.AddToChat, onDismiss = close, fullHeight = false, tag = "addSheet") {
@@ -215,7 +228,9 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                     onShareLocation = settingsVm::setShareLocation,
                     onCycleSpeed = settingsVm::cycleSpeed,
                     onTool = settingsVm::setTool,
+                    onSpeechModel = graph.speech::select,
                 ),
+                speech = SpeechPickerState(speechSelected, speechStatus),
                 onDone = close,
             )
         }
