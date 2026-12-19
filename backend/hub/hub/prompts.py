@@ -1,5 +1,6 @@
 """Prompt files, opinions parsing, and prompt assembly for Cassini's Minty models (job 3)."""
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
@@ -48,6 +49,33 @@ def core_opinions_block(raw, limit=MAX_CORE_OPINIONS):
     return "\n".join(f"- {line}" for line in core)
 
 
+def now_line(now=None):
+    """One line with the current local date and time, down to the second."""
+    from . import db
+
+    if now is None:
+        now = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    local = now.astimezone(db.HEALTH_TZ)
+    clock = local.strftime("%I:%M:%S %p").lstrip("0")
+    return (
+        f"[Current time: {local.strftime('%A')}, {local.strftime('%B')} {local.day}, "
+        f"{local.year}, {clock} {local.tzname()}]"
+    )
+
+
+def stamp_live_time(messages, now=None):
+    """Copy of `messages` with the current-time line on the last user-role message."""
+    stamped = [dict(m) for m in messages]
+    line = now_line(now)
+    for i in range(len(stamped) - 1, -1, -1):
+        if stamped[i].get("role") == "user":
+            stamped[i]["content"] = f"{line}\n{stamped[i]['content']}"
+            break
+    return stamped
+
+
 def assemble_messages(system_prompt, soul_text, core_opinions_text, user_text, history, *,
                       extra_sections=None, opinions_label="opinions.md (core)"):
     """Assembles the exact Minty message list: system prompt -> soul.md -> core opinions -> user.md -> history."""
@@ -67,11 +95,11 @@ def assemble_messages(system_prompt, soul_text, core_opinions_text, user_text, h
     return messages
 
 
-async def build_chat_messages(store, system_prompt, history, *, extra_sections=None):
+async def build_chat_messages(store, system_prompt, history, *, extra_sections=None, now=None):
     soul = await store.get_cassini_file("soul.md")
     opinions = await store.get_cassini_file("opinions.md")
     user = await store.get_cassini_file("user.md")
-    return assemble_messages(
+    messages = assemble_messages(
         system_prompt,
         soul,
         core_opinions_block(opinions),
@@ -79,3 +107,5 @@ async def build_chat_messages(store, system_prompt, history, *, extra_sections=N
         history,
         extra_sections=extra_sections,
     )
+    # Live turns only: dreaming calls assemble_messages itself and stays unstamped.
+    return stamp_live_time(messages, now=now)

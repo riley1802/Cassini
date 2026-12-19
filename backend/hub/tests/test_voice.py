@@ -543,4 +543,6 @@ async def test_a_turn_the_phone_transcribed_is_answered_and_spoken(voice):
         bad = await gather(ws, lambda s: any(e["type"] == "error" for e in s))
         assert any(e["type"] == "error" for e in bad)
     assert voice.stt.starts == [] and voice.stt.packets == []  # the desktop speech-to-text was never used
-    assert voice.flint.requests[-1]["messages"][-1]["content"] == "what time is it"
+    last = voice.flint.requests[-1]["messages"][-1]["content"]
+    assert last.startswith("[Current time:")
+    assert last.endswith("\nwhat time is it")
