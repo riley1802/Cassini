@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -77,9 +78,12 @@ enum class Overlay { None, Settings, AddToChat, AddSchedule, LogMed }
  */
 @Composable
 fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
-    val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments) }
+    val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments, dictation = graph.dictation) }
     val healthChatVm = viewModel(key = "healthChat") {
-        ChatViewModel(graph.chat, graph.voice, graph.attachments, initialChannelId = Channel.HEALTH_ID)
+        ChatViewModel(
+            graph.chat, graph.voice, graph.attachments,
+            initialChannelId = Channel.HEALTH_ID, dictation = graph.dictation,
+        )
     }
     val healthVm = viewModel {
         HealthViewModel(graph.health, graph.healthConnect, graph::syncHealthConnect, graph.recentMeds)
@@ -252,18 +256,29 @@ private fun ChatTab(
     val error by vm.error.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
     val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
+    val dictating by vm.dictating.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // What to do once the mic is allowed: start a live chat turn, or start dictating.
+    var afterMicAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.onOrb() else vm.micRefused()
+        if (granted) afterMicAllowed?.invoke() else vm.micRefused()
+        afterMicAllowed = null
+    }
+    fun withMic(action: () -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) action() else {
+            afterMicAllowed = action
+            askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
     val talk = {
         val phase = vm.voiceState.value.phase
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
         // Stopping a turn does not need the mic again. Starting one does, the first time included.
-        if (phase != VoicePhase.Listening && !granted) askMic.launch(Manifest.permission.RECORD_AUDIO)
-        else vm.onOrb()
+        if (phase == VoicePhase.Listening) vm.onOrb() else withMic { vm.onOrb() }
     }
+    // Turning dictation off never needs the mic; turning it on does.
+    val dictate = { if (dictating) vm.toggleDictation() else withMic { vm.toggleDictation() } }
     ChatScreen(
         messages = messages,
         draft = draft,
@@ -278,6 +293,8 @@ private fun ChatTab(
         onSend = { vm.send() },
         onAdd = onAdd,
         onStartVoice = talk,
+        dictating = dictating,
+        onToggleDictation = dictate,
         onToggleMute = vm::toggleMute,
         onEndVoice = vm::endVoice,
         mode = mode,

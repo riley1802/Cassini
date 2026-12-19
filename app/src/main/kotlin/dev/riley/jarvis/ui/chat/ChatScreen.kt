@@ -97,6 +97,8 @@ fun ChatScreen(
     onToggleMute: () -> Unit,
     onEndVoice: () -> Unit,
     modifier: Modifier = Modifier,
+    dictating: Boolean = false,
+    onToggleDictation: () -> Unit = {},
     mode: ChatMode = ChatMode.Auto,
     onMode: (ChatMode) -> Unit = {},
     loadingOlder: Boolean = false,
@@ -202,7 +204,9 @@ fun ChatScreen(
                     onSend = onSend,
                     onAdd = onAdd,
                     onStartVoice = onStartVoice,
+                    dictating = dictating,
                     onToggleMute = onToggleMute,
+                    onToggleDictation = onToggleDictation,
                     onEndVoice = onEndVoice,
                 )
             }
@@ -357,19 +361,26 @@ private fun LiveStatus(message: ChatMessage) {
 }
 
 /**
- * "+", the text field, and the right-hand buttons. With voice on, the right side is mute and end.
- * With voice off and an empty field, a white button starts voice; once there is text it becomes send.
+ * "+", the text field, and two buttons that never move: the mic, then the live button.
+ *
+ * The mic is speech-to-text only until a live chat starts: tapping it turns it teal and the words go
+ * into the box; tapping again turns it off. In a live chat it is the mute button instead: normal white
+ * while the mic is on, slashed and grey while muted. The live button is the waveform; once a live chat starts it becomes an X in the
+ * same place that cancels the live chat. With text in the box the same place holds Send. Each button
+ * keeps its own fixed-size slot, so nothing in the bar shifts when a mode changes.
  */
 @Composable
 private fun InputRow(
     draft: String,
     canSend: Boolean,
     voice: VoiceState,
+    dictating: Boolean,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onAdd: () -> Unit,
     onStartVoice: () -> Unit,
     onToggleMute: () -> Unit,
+    onToggleDictation: () -> Unit,
     onEndVoice: () -> Unit,
 ) {
     val c = JarvisTheme.colors
@@ -404,45 +415,49 @@ private fun InputRow(
                 modifier = Modifier.fillMaxWidth().testTag("messageField"),
             )
         }
-        AnimatedContent(
-            targetState = when {
-                voice.active -> InputMode.Voice
-                canSend -> InputMode.Send
-                else -> InputMode.Idle
-            },
-            transitionSpec = {
-                (fadeIn(JarvisMotion.fadeIn(160)) + scaleIn(JarvisMotion.bouncy(), 0.7f)) togetherWith
-                    (fadeOut(JarvisMotion.fadeOut()) + scaleOut(targetScale = 0.7f))
-            },
-            label = "inputActions",
-        ) { mode ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        // Slot 1: the mic.
+        val live = voice.active
+        when {
+            live && voice.muted -> JarvisIconButton(
+                JarvisIcons.MicOff, "Unmute", onToggleMute,
+                tint = c.textTertiary, modifier = Modifier.testTag("micButton"),
+            )
+            live -> JarvisIconButton(
+                JarvisIcons.Mic, "Mute", onToggleMute,
+                modifier = Modifier.testTag("micButton"),
+            )
+            dictating -> JarvisIconButton(
+                JarvisIcons.Mic, "Stop dictating", onToggleDictation,
+                tint = c.health, modifier = Modifier.testTag("micButton"),
+            )
+            else -> JarvisIconButton(
+                JarvisIcons.Mic, "Dictate", onToggleDictation,
+                modifier = Modifier.testTag("micButton"),
+            )
+        }
+        // Slot 2: live chat, its X, or Send. A box of the button's own size, so swapping never resizes the row.
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = when {
+                    live -> InputMode.Voice
+                    canSend -> InputMode.Send
+                    else -> InputMode.Idle
+                },
+                transitionSpec = { fadeIn(JarvisMotion.fadeIn(120)) togetherWith fadeOut(JarvisMotion.fadeOut()) },
+                label = "liveSlot",
+            ) { mode ->
                 when (mode) {
-                    InputMode.Voice -> {
-                        JarvisIconButton(
-                            if (voice.muted) JarvisIcons.Mic else JarvisIcons.MicOff,
-                            if (voice.muted) "Unmute" else "Mute",
-                            onToggleMute,
-                        )
-                        // In a call this is the talk button: while he is speaking it ends his turn; while
-                        // a reply is spoken it cuts the voice off and opens the mic again.
-                        JarvisIconButton(
-                            JarvisIcons.Waveform, "Talk", onStartVoice,
-                            style = ButtonStyle.Solid, modifier = Modifier.testTag("talkInCall"),
-                        )
-                        JarvisIconButton(JarvisIcons.Close, "End voice", onEndVoice, modifier = Modifier.testTag("endVoice"))
-                    }
+                    InputMode.Voice -> JarvisIconButton(
+                        JarvisIcons.Close, "Cancel live chat", onEndVoice,
+                        style = ButtonStyle.Solid, modifier = Modifier.testTag("endVoice"),
+                    )
                     InputMode.Send -> JarvisIconButton(
                         JarvisIcons.ArrowUp, "Send", onSend, style = ButtonStyle.Solid, modifier = Modifier.testTag("sendButton"),
                     )
-                    InputMode.Idle -> {
-                        JarvisIconButton(JarvisIcons.Mic, "Dictate", onStartVoice)
-                        Spacer(Modifier.size(2.dp))
-                        JarvisIconButton(
-                            JarvisIcons.Waveform, "Start voice", onStartVoice,
-                            style = ButtonStyle.Solid, modifier = Modifier.testTag("startVoice"),
-                        )
-                    }
+                    InputMode.Idle -> JarvisIconButton(
+                        JarvisIcons.Waveform, "Start live chat", onStartVoice,
+                        style = ButtonStyle.Solid, modifier = Modifier.testTag("startVoice"),
+                    )
                 }
             }
         }

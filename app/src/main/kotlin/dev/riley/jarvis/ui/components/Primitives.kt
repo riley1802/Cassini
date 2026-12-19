@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -72,14 +73,17 @@ fun JarvisIconButton(
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp,
     enabled: Boolean = true,
+    /** Draws the icon in this colour instead of the style's own. */
+    tint: Color? = null,
 ) {
     val c = JarvisTheme.colors
     val shape = JarvisShapes.button
-    val (fill, fg) = when (style) {
+    val (fill, styleFg) = when (style) {
         ButtonStyle.Plain -> null to c.textPrimary
         ButtonStyle.Tonal, ButtonStyle.Outlined, ButtonStyle.Edged -> metal(c.steelTop, c.steelBottom) to c.textPrimary
         ButtonStyle.Solid, ButtonStyle.Accent -> metal(c.chromeTop, c.chromeBottom) to c.onChrome
     }
+    val fg = tint ?: styleFg
     val edge: Brush? = when (style) {
         ButtonStyle.Tonal -> SolidColor(c.outline)
         ButtonStyle.Outlined -> SolidColor(c.outlineStrong)

@@ -126,11 +126,17 @@ class HubVoiceController(
             micOff = false,
         )
         mic.start { samples ->
-            val level = rms(samples)
-            _state.update { it.copy(level = micLevel(level)) }
-            if (listening) {
-                engine.feed(samples)
-                if (silence.heard(level, now())) scope.launch { endListening() }
+            if (_state.value.muted) {
+                // Muted: the words aren't heard, the orb is flat, and silence doesn't end the turn.
+                silence.reset()
+                _state.update { it.copy(level = 0f) }
+            } else {
+                val level = rms(samples)
+                _state.update { it.copy(level = micLevel(level)) }
+                if (listening) {
+                    engine.feed(samples)
+                    if (silence.heard(level, now())) scope.launch { endListening() }
+                }
             }
         }
     }

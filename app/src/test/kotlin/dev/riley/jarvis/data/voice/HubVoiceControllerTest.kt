@@ -106,6 +106,29 @@ class HubVoiceControllerTest {
         assertTrue(fake.bytes.isEmpty())
     }
 
+    @Test fun aMutedMicIsNotHeardAndSilenceDoesNotEndTheTurn() {
+        up()
+        recognizer.finalText = "never sent"
+        voice.onOrb()
+        speak(2)
+        assertEquals(2, recognizer.fed)
+        voice.toggleMute()
+        assertTrue(voice.state.value.muted)
+        // Muted: frames are not fed, and 3 s of quiet does not end the turn.
+        speak(3)
+        assertEquals(2, recognizer.fed)
+        clock = 0
+        mic.quiet()
+        clock = 10_000
+        mic.quiet()
+        assertEquals(VoicePhase.Listening, voice.state.value.phase)
+        assertTrue(fake.received.isEmpty())
+        // Unmuted: heard again.
+        voice.toggleMute()
+        speak(1)
+        assertEquals(3, recognizer.fed)
+    }
+
     @Test fun partialWordsShowWhileHeSpeaks() {
         up()
         voice.onOrb()
