@@ -78,6 +78,7 @@ class FakeFlint:
         self.answer = ["Hello", " from", " Flint."]
         self.chunk_delay = 0.01
         self.hold = None  # an asyncio.Event a chat waits on, to keep Flint busy
+        self.stall_after = None  # after this many streamed pieces, go silent without closing
         self.requests = []
         self.turns = []  # optional scripted replies: {"think": [...], "answer": [...], "tool_calls": [...]}
         self.key = "test-key"
@@ -129,11 +130,12 @@ class FakeFlint:
                     self.state = "ready"
                 if self.hold is not None:
                     await self.hold.wait()
-                for t in think:
-                    yield _sse({"choices": [{"delta": {"reasoning_content": t}}]})
-                    await asyncio.sleep(self.chunk_delay)
-                for t in answer:
-                    yield _sse({"choices": [{"delta": {"content": t}}]})
+                sent = 0
+                for kind, t in [("reasoning_content", t) for t in think] + [("content", t) for t in answer]:
+                    yield _sse({"choices": [{"delta": {kind: t}}]})
+                    sent += 1
+                    if self.stall_after is not None and sent >= self.stall_after:
+                        await asyncio.Event().wait()  # the stream goes quiet and never closes
                     await asyncio.sleep(self.chunk_delay)
                 if tool_calls:
                     for idx, tc in enumerate(tool_calls):
