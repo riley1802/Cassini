@@ -89,11 +89,9 @@ class ScreensTest {
         rule.onNodeWithTag(approve).assertIsDisplayed()
     }
 
-    @Test fun make_showsTemplatesAndArtifacts() {
-        rule.onNodeWithTag("tabMake").performClick()
-        rule.onNodeWithTag("makeHero").assertIsDisplayed()
-        rule.onNodeWithText("Templates").assertIsDisplayed()
-        rule.onNodeWithTag("makeFab").assertIsDisplayed()
+    @Test fun cards_showsTheCardsScreen() {
+        rule.onNodeWithTag("tabCards").performClick()
+        rule.onNodeWithTag("cardsScreen").assertIsDisplayed()
     }
 
     @Test fun drawer_listsOnlyEverything() {

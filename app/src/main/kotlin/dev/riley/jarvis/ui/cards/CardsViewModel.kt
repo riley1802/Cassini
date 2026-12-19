@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -92,6 +93,19 @@ class CardsViewModel(
 
     fun openDeep(card: CassiniCard) {
         repo.openDeep(card.id)
+    }
+
+    fun openDeepById(id: String) {
+        val known = (repo.active.value + repo.archived.value).any { it.id == id }
+        if (known) {
+            repo.openDeep(id)
+            return
+        }
+        repo.refresh()
+        viewModelScope.launch {
+            repo.active.first { list -> list.any { it.id == id } }
+            repo.openDeep(id)
+        }
     }
 
     fun closeDeep() = repo.closeDeep()

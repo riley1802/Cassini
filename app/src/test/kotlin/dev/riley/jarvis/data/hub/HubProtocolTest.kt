@@ -321,5 +321,12 @@ class HubProtocolTest {
         assertEquals("ok", listed.freshrss)
         val deep = HubIn.parse("""{"type":"cards.deep","id":"c1","markdown":"Page","cached":false}""") as HubIn.CardDeep
         assertEquals("Page", deep.markdown)
+        val popup = HubIn.parse(
+            """{"type":"cards.popup","id":"c1","title":"Self-host release","summary":"Version 2 is out.","score":9}""",
+        ) as HubIn.CardPopup
+        assertEquals("c1", popup.id)
+        assertEquals("Self-host release", popup.title)
+        assertEquals("Version 2 is out.", popup.summary)
+        assertEquals(9, popup.score)
     }
 }

@@ -88,6 +88,16 @@ class CardsViewModelTest {
     }
 
     @Test
+    fun popupOpensTheRightCard() {
+        val repo = FakeCardsRepository(listOf(card("a"), card("b", "Other")))
+        repo.deepPages["b"] = "Deep B"
+        val vm = CardsViewModel(repo)
+        vm.openDeepById("b")
+        assertEquals("b", vm.ui.value.deepCard?.id)
+        assertEquals("Deep B", vm.ui.value.deepMarkdown)
+    }
+
+    @Test
     fun deepPageErrorCanRetry() {
         val repo = FakeCardsRepository(listOf(card("a")))
         repo.deepFail = "Minty busy"

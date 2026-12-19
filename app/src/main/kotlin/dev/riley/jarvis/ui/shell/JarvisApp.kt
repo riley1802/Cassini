@@ -49,7 +49,6 @@ import dev.riley.jarvis.ui.chat.ChatScreen
 import dev.riley.jarvis.ui.chat.rememberAttachmentPickers
 import dev.riley.jarvis.ui.chat.ChatViewModel
 import dev.riley.jarvis.ui.components.JarvisSheet
-import dev.riley.jarvis.ui.make.MakeScreen
 import dev.riley.jarvis.ui.settings.MeteredDownloadDialog
 import dev.riley.jarvis.ui.settings.SettingsActions
 import dev.riley.jarvis.ui.settings.SpeechPickerState
@@ -79,7 +78,13 @@ enum class Overlay { None, Settings, AddToChat, AddSchedule, LogMed }
  * Owns only navigation state; each screen's data comes from its ViewModel.
  */
 @Composable
-fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
+fun JarvisApp(
+    graph: AppGraph,
+    hubStatus: HubStatus? = null,
+    openTab: Tab? = null,
+    openCard: String? = null,
+    onTabOpened: () -> Unit = {},
+) {
     val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments, dictation = graph.dictation) }
     val healthChatVm = viewModel(key = "healthChat") {
         ChatViewModel(
@@ -108,11 +113,14 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
     val speechAsking by graph.speech.asking.collectAsStateWithLifecycle()
 
     // Opened from a Schedule alert: straight to that tab, with nothing covering it.
-    LaunchedEffect(openTab) {
+    LaunchedEffect(openTab, openCard) {
         if (openTab != null) {
             tab = openTab
             overlay = Overlay.None
             drawerOpen = false
+            if (openTab == Tab.Cards && openCard != null) {
+                cardsVm.openDeepById(openCard)
+            }
             onTabOpened()
         }
     }
@@ -171,13 +179,8 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                             overlay = Overlay.AddToChat
                         }
                         Tab.Tasks -> TasksTab(tasksVm)
-                        Tab.Make -> MakeScreen(
-                            templates = graph.workspace.templates,
-                            artifacts = graph.workspace.artifacts,
-                            onNew = { tab = Tab.Chat },
-                        )
-                        Tab.Schedule -> ScheduleTab(scheduleVm) { overlay = Overlay.AddSchedule }
                         Tab.Cards -> CardsTab(cardsVm)
+                        Tab.Schedule -> ScheduleTab(scheduleVm) { overlay = Overlay.AddSchedule }
                         Tab.Health -> HealthTab(
                             vm = healthVm,
                             healthChatVm = healthChatVm,

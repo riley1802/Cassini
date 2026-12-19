@@ -72,8 +72,6 @@ interface ScheduleRepository {
 }
 
 interface WorkspaceRepository {
-    val templates: List<Template>
-    val artifacts: List<Artifact>
     val channels: List<Channel>
 }
 

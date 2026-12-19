@@ -41,6 +41,7 @@ import dev.riley.jarvis.data.hub.HubHealthRepository
 import dev.riley.jarvis.data.hub.HubCardsRepository
 import dev.riley.jarvis.data.hub.PrefsChatIdStore
 import dev.riley.jarvis.alerts.AlertScheduler
+import dev.riley.jarvis.alerts.CardPopupAlerts
 import dev.riley.jarvis.alerts.HealthCheckinAlerts
 import dev.riley.jarvis.alerts.planAlerts
 import dev.riley.jarvis.data.health.AndroidHealthConnectReader
@@ -126,6 +127,7 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
         }
         if (!sampleData) {
             HealthCheckinAlerts.observeHub(hub, context.applicationContext, appScope)
+            CardPopupAlerts.observeHub(hub, context.applicationContext, appScope)
             healthSyncer?.let { syncer ->
                 appScope.launch {
                     hub.auth.filterIsInstance<HubAuth.SignedIn>().collect {

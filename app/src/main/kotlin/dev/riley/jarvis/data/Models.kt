@@ -107,19 +107,6 @@ data class JarvisTask(
     val updatedAt: java.time.Instant? = null,
 )
 
-data class Template(val id: Long, val title: String, val subtitle: String)
-
-enum class ArtifactKind { Document, Diagram }
-
-data class Artifact(
-    val id: Long,
-    val title: String,
-    val kind: ArtifactKind,
-    val age: String,
-    val previewHeadline: String,
-    val previewLines: List<String>,
-)
-
 /**
  * A separate conversation. The app is built for many; for now only [Everything] exists
  * (Riley, Dec 1: "build it for multiple channels, but for now, I only want an everything channel").

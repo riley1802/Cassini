@@ -199,6 +199,7 @@ sealed interface HubIn {
         val error: String?,
         val gaming: Boolean,
     ) : HubIn
+    data class CardPopup(val id: String, val title: String, val summary: String, val score: Int) : HubIn
     data class Unknown(val type: String) : HubIn
 
     companion object {
@@ -330,6 +331,12 @@ sealed interface HubIn {
                 "cards.archive" -> CardsArchive(o.optJSONArray("items").objects().mapNotNull(::card), o.str("next"))
                 "cards.new" -> card(o.optJSONObject("card"))?.let(::CardNew) ?: Unknown(type)
                 "cards.deep.progress" -> CardDeepProgress(o.optString("id"), o.optString("stage"))
+                "cards.popup" -> CardPopup(
+                    id = o.optString("id"),
+                    title = o.optString("title"),
+                    summary = o.optString("summary"),
+                    score = o.optInt("score"),
+                )
                 "cards.deep" -> CardDeep(
                     id = o.optString("id"),
                     markdown = o.str("markdown"),

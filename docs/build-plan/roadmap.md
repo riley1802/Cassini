@@ -92,10 +92,10 @@ which first only if it matters.
   pick 6 (how the agent tests on a real device) before claiming it works.
 
 ### 2.4 Make with real data
-- **Status: UNBLOCKED (decisions.md, pick 7: Cassini's creations + saved prompts).**
-- What: the Make tab is sample data. What it should hold for real isn't
-  decided.
-- Waits: pick 7.
+- **Status: REPLACED (Riley, Dec 19 2026).** Cards took Make's place in the
+  bottom bar. Make is gone from the app.
+- What: Cards is the hourly stack from the hub.
+- Waits: nothing.
 
 ## Section 3: Cassini as one brain (decided Dec 16; see `decisions.md`)
 
