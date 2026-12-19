@@ -44,6 +44,52 @@ class OnDeviceDictationTest {
         assertEquals("hello world", final)
     }
 
+    @Test fun whenHeStopsTheWholeRecordingIsRunAgainAndThatTextIsUsed() {
+        val d = dictation()
+        d.start { }
+        repeat(4) { mic.frame() }
+        recognizer.finalText = "hello world what time is it"
+        recognizer.wholeText = "  Hello world. What time is it?  "
+        var final: String? = null
+        d.stop { final = it }
+        // One pass over everything heard: 4 frames of 320 samples.
+        assertEquals(1, recognizer.wholeCalls)
+        assertEquals(4 * FRAME_SAMPLES, recognizer.wholeSamples)
+        assertEquals("Hello world. What time is it?", final)
+    }
+
+    @Test fun anEmptyRerunKeepsTheLiveWords() {
+        val d = dictation()
+        d.start { }
+        mic.frame()
+        recognizer.finalText = "hello there"
+        recognizer.wholeText = "   "
+        var final: String? = null
+        d.stop { final = it }
+        assertEquals("hello there", final)
+    }
+
+    @Test fun aRecordingTooLongToRerunUsesTheLiveWords() {
+        val d = dictation()
+        d.start { }
+        val frames = OnDeviceDictation.MAX_RERUN_SECONDS * 1000 / FRAME_MS + 1
+        repeat(frames) { mic.frame() }
+        recognizer.finalText = "a very long talk"
+        recognizer.wholeText = "should never be used"
+        var final: String? = null
+        d.stop { final = it }
+        assertEquals(0, recognizer.wholeCalls)
+        assertEquals("a very long talk", final)
+    }
+
+    @Test fun cancelThrowsTheRecordingAwayWithoutARerun() {
+        val d = dictation()
+        d.start { }
+        mic.frame()
+        d.cancel()
+        assertEquals(0, recognizer.wholeCalls)
+    }
+
     @Test fun framesAfterItStopsAreNotFed() {
         val d = dictation()
         d.start { }
@@ -84,12 +130,20 @@ class OnDeviceDictationTest {
 
     private class FakeRecognizer : SpeechToText {
         var finalText = ""
+        var wholeText = ""
+        var wholeSamples = -1
+        var wholeCalls = 0
         var fed = 0
         var cancelled = false
         private var onPartial: (String) -> Unit = {}
         override fun begin(onPartial: (String) -> Unit) { this.onPartial = onPartial }
         override fun feed(samples: ShortArray) { fed++ }
         override fun finish() = finalText
+        override fun transcribeRecording(samples: ShortArray): String {
+            wholeCalls++
+            wholeSamples = samples.size
+            return wholeText
+        }
         override fun cancel() { cancelled = true }
         override fun close() {}
         fun partial(text: String) = onPartial(text)

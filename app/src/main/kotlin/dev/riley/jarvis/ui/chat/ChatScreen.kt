@@ -364,8 +364,8 @@ private fun LiveStatus(message: ChatMessage) {
  * "+", the text field, and two buttons that never move: the mic, then the live button.
  *
  * The mic is speech-to-text only until a live chat starts: tapping it turns it teal and the words go
- * into the box; tapping again turns it off. In a live chat it is the mute button instead: slashed and
- * grey while muted. The live button is the waveform; once a live chat starts it becomes an X in the
+ * into the box; tapping again turns it off. In a live chat it is the mute button instead: normal white
+ * while the mic is on, slashed and grey while muted. The live button is the waveform; once a live chat starts it becomes an X in the
  * same place that cancels the live chat. With text in the box the same place holds Send. Each button
  * keeps its own fixed-size slot, so nothing in the bar shifts when a mode changes.
  */
@@ -424,7 +424,7 @@ private fun InputRow(
             )
             live -> JarvisIconButton(
                 JarvisIcons.Mic, "Mute", onToggleMute,
-                tint = c.health, modifier = Modifier.testTag("micButton"),
+                modifier = Modifier.testTag("micButton"),
             )
             dictating -> JarvisIconButton(
                 JarvisIcons.Mic, "Stop dictating", onToggleDictation,
