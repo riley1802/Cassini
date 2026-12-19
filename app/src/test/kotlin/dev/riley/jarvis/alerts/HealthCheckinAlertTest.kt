@@ -27,6 +27,7 @@ class HealthCheckinAlertTest {
 
         assertEquals(Tab.Health, MainActivity.tabForOpenExtra(MainActivity.TAB_HEALTH))
         assertEquals(Tab.Schedule, MainActivity.tabForOpenExtra(MainActivity.TAB_SCHEDULE))
+        assertEquals(Tab.Cards, MainActivity.tabForOpenExtra(MainActivity.TAB_CARDS))
         assertNull(MainActivity.tabForOpenExtra("unknown"))
         assertNull(MainActivity.tabForOpenExtra(null))
         assertEquals("health", HealthCheckinAlerts.CHANNEL_ID)

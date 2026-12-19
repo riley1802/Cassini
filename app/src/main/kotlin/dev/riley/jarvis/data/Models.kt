@@ -107,19 +107,6 @@ data class JarvisTask(
     val updatedAt: java.time.Instant? = null,
 )
 
-data class Template(val id: Long, val title: String, val subtitle: String)
-
-enum class ArtifactKind { Document, Diagram }
-
-data class Artifact(
-    val id: Long,
-    val title: String,
-    val kind: ArtifactKind,
-    val age: String,
-    val previewHeadline: String,
-    val previewLines: List<String>,
-)
-
 /**
  * A separate conversation. The app is built for many; for now only [Everything] exists
  * (Riley, Dec 1: "build it for multiple channels, but for now, I only want an everything channel").
@@ -286,4 +273,36 @@ data class ScheduledItem(
     val startsAt: java.time.LocalDateTime? get() = time?.let { date.atTime(it) }
     /** Anything added by Riley or an agent can be swiped away; the desktop's timer runs can't. */
     val deletable: Boolean get() = kind != ScheduleKind.AutomaticRun
+}
+
+data class CardSource(
+    val title: String,
+    val url: String,
+    val feed: String,
+    val published: String?,
+)
+
+/** One hourly card from the hub. */
+data class CassiniCard(
+    val id: String,
+    val day: String,
+    val slotHour: Int,
+    val slotLabel: String,
+    val topic: String,
+    val status: String,
+    val title: String,
+    val summary: String,
+    val sources: List<CardSource>,
+    val createdAt: String,
+    val archivedAt: String? = null,
+) {
+    val slotDisplay: String
+        get() {
+            val topicLabel = when (topic) {
+                "U.S. news" -> "U.S. news"
+                "Cassini picks" -> "Cassini picks"
+                else -> topic.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+            return "$slotLabel - $topicLabel"
+        }
 }

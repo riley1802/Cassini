@@ -72,8 +72,6 @@ interface ScheduleRepository {
 }
 
 interface WorkspaceRepository {
-    val templates: List<Template>
-    val artifacts: List<Artifact>
     val channels: List<Channel>
 }
 
@@ -113,5 +111,24 @@ interface HealthRepository {
         value: Double? = null,
         unit: String? = null,
     )
+    fun clearNotice() {}
+}
+
+interface CardRepository {
+    val active: StateFlow<List<CassiniCard>>
+    val archived: StateFlow<List<CassiniCard>>
+    val archivedNext: StateFlow<String?>
+    val freshrss: StateFlow<String>
+    val hubOnline: StateFlow<Boolean>
+    val notice: StateFlow<String?>
+    val deepMarkdown: StateFlow<String?>
+    val deepLoading: StateFlow<Boolean>
+    val deepError: StateFlow<String?>
+    val deepCardId: StateFlow<String?>
+    fun refresh()
+    fun archive(id: String)
+    fun loadArchived(before: String? = null)
+    fun openDeep(id: String)
+    fun closeDeep()
     fun clearNotice() {}
 }

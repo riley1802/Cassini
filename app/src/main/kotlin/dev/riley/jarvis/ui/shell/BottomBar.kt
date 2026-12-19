@@ -42,12 +42,12 @@ import dev.riley.jarvis.ui.theme.icons.HealthIcons
 enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
     Chat("Chat", JarvisIcons.Chat, JarvisIcons.ChatFilled),
     Tasks("Tasks", JarvisIcons.Tasks, JarvisIcons.TasksFilled),
-    Make("Make", JarvisIcons.Make, JarvisIcons.MakeFilled),
+    Cards("Cards", JarvisIcons.Cards, JarvisIcons.CardsFilled),
     Schedule("Schedule", JarvisIcons.Clock, JarvisIcons.ClockFilled),
     Health("Health", HealthIcons.HeartPulse, HealthIcons.HeartPulseFilled),
 }
 
-private val PILL_TABS = listOf(Tab.Chat, Tab.Tasks, Tab.Make, Tab.Schedule)
+private val PILL_TABS = listOf(Tab.Chat, Tab.Tasks, Tab.Cards, Tab.Schedule)
 
 /**
  * The floating pill tab bar with a separate Health button in the right slot.

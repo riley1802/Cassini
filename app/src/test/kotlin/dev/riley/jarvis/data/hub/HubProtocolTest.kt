@@ -306,4 +306,27 @@ class HubProtocolTest {
         assertEquals("2026-12-18T15:00:00Z", answer.meds.first().lastAt)
         assertTrue((HubIn.parse("""{"type":"health.meds"}""") as HubIn.HealthMeds).meds.isEmpty())
     }
+
+    @Test
+    fun cardsMessagesRoundTrip() {
+        assertEquals("cards.list", JSONObject(HubOut.CardsList.encode()).getString("type"))
+        assertEquals("c1", JSONObject(HubOut.CardsArchive("c1").encode()).getString("id"))
+        val listed = HubIn.parse(
+            """{"type":"cards","freshrss":"ok","items":[{"id":"c1","day":"2026-12-19","slot_hour":15,
+               "slot_label":"3 PM","topic":"homelab","status":"active","title":"T","summary":"S",
+               "source_items":[{"title":"Src","url":"https://example.test","feed":"Feed","published":null}],
+               "created_at":"2026-12-19T21:00:00Z","archived_at":null}]}""",
+        ) as HubIn.Cards
+        assertEquals("T", listed.items.single().title)
+        assertEquals("ok", listed.freshrss)
+        val deep = HubIn.parse("""{"type":"cards.deep","id":"c1","markdown":"Page","cached":false}""") as HubIn.CardDeep
+        assertEquals("Page", deep.markdown)
+        val popup = HubIn.parse(
+            """{"type":"cards.popup","id":"c1","title":"Self-host release","summary":"Version 2 is out.","score":9}""",
+        ) as HubIn.CardPopup
+        assertEquals("c1", popup.id)
+        assertEquals("Self-host release", popup.title)
+        assertEquals("Version 2 is out.", popup.summary)
+        assertEquals(9, popup.score)
+    }
 }

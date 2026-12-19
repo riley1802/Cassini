@@ -23,7 +23,7 @@ Riley's picks for how the app looks and behaves (Dec 1-2 2026).
   the right.
 - Settings: a switch for each of Flint's tools; no Usage row; Rules later.
 - Drawer: one "Everything" channel, built so more can be added.
-- Tabs: Chat, Tasks, Make, Schedule.
+- Tabs: Chat, Tasks, Cards, Schedule.
 - Schedule tab (layout A): a "Next up" card with a live countdown, then the
   rest grouped by day (automatic runs, planned sessions, due dates,
   reminders).

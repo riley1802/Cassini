@@ -90,21 +90,6 @@ class FakeTaskRepository : TaskRepository {
 }
 
 class FakeWorkspaceRepository : WorkspaceRepository {
-    override val templates = listOf(
-        Template(1, "Daily todo", "Today's list, refreshed every morning"),
-        Template(2, "Homelab check", "What's up, down or failing on the desktop"),
-        Template(3, "Class prep", "Readings and due dates for the week"),
-    )
-    override val artifacts = listOf(
-        Artifact(
-            1, "Homelab Map", ArtifactKind.Diagram, "yesterday",
-            "Homelab map", listOf("Your planned layout, as services in folders.", "media · infra · dev"),
-        ),
-        Artifact(
-            2, "Jarvis voice pipeline plan", ArtifactKind.Document, "2 wk ago",
-            "Jarvis voice pipeline", listOf("Phone mic to router to Flint.", "Dec 1, 2026"),
-        ),
-    )
     override val channels = listOf(Channel.Everything)
 }
 

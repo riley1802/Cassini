@@ -96,7 +96,7 @@ fun SwipeToDelete(
 }
 
 @Composable
-fun UndoBar(title: String, onUndo: () -> Unit) {
+fun UndoBar(title: String, onUndo: () -> Unit, verb: String = "Deleted") {
     val c = JarvisTheme.colors
     Row(
         Modifier
@@ -110,7 +110,7 @@ fun UndoBar(title: String, onUndo: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Deleted \u201C$title\u201D",
+            "$verb \u201C$title\u201D",
             style = JarvisTheme.type.body,
             color = c.textPrimary,
             maxLines = 1,

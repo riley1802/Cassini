@@ -46,15 +46,6 @@ object JarvisIcons {
         strokePath("M13.5 17h7")
         fillPath("M7 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6z")
     }.build()
-    val Make = stroke(
-        "Make",
-        "M11.5 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5.5",
-        "M18.2 3.3a2.1 2.1 0 0 1 3 3L12.5 15l-4 1 1-4z",
-    )
-    val MakeFilled = ImageVector.Builder("MakeFilled", 24.dp, 24.dp, 24f, 24f).apply {
-        strokePath("M11.5 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5.5", width = 2.2f)
-        fillPath("M18.2 3.3a2.1 2.1 0 0 1 3 3L12.5 15l-4 1 1-4z")
-    }.build()
     val Laptop = stroke("Laptop", "M5.5 6.5a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v8.5h-13z", "M3 18.5h18")
     val Cloud = stroke("Cloud", "M7.5 18h9.5a4 4 0 0 0 .4-8A6 6 0 0 0 6.2 9.6 4.2 4.2 0 0 0 7.5 18z")
 
@@ -115,6 +106,11 @@ object JarvisIcons {
     val ClockFilled = ImageVector.Builder("ClockFilled", 24.dp, 24.dp, 24f, 24f).apply {
         strokePath(CIRCLE, width = 2.2f)
         strokePath("M12 7.5V12l3 2", width = 2.2f)
+    }.build()
+    val Cards = stroke("Cards", "M7 6.5h11.5v13H7z", "M5.5 4.5H17v2")
+    val CardsFilled = ImageVector.Builder("CardsFilled", 24.dp, 24.dp, 24f, 24f).apply {
+        strokePath("M5.5 4.5H17v2", width = 2.2f)
+        fillPath("M7 6.5h11.5v13H7z")
     }.build()
     val Flag = stroke("Flag", "M6 21V4", "M6 4.5h11l-2.5 4 2.5 4H6")
     val Camera = stroke("Camera", "M4 8h3l1.5-2h7L17 8h3v11H4z", "M12 10.5a3 3 0 1 0 0 6a3 3 0 1 0 0-6z")

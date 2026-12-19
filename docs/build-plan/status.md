@@ -11,14 +11,14 @@ targetSdk 36, compileSdk 37. `versionName` 0.4.1 (code 10).
 
 | Piece | State |
 |---|---|
-| Screens | Chat (no orb since #29: talk is the message-box mic, with mute/talk/end in the call row), Tasks, Make, Schedule; drawer, sessions sheet, settings sheet. Look as Riley picked it (`docs/app-design.md`). |
+| Screens | Chat (no orb since #29: talk is the message-box mic, with mute/talk/end in the call row), Tasks, Cards, Schedule; drawer, sessions sheet, settings sheet. Look as Riley picked it (`docs/app-design.md`). |
 | Add to chat | Camera, photos and files work: picks are copied into app storage and sent with the message. No storage or camera permissions. |
 | Sign-in | First PIN, PIN, passkey (Credential Manager), lockout handling, resume token kept in memory only. The whole app sits behind sign-in. |
 | Hub connection | One WebSocket to the hub (`data/hub`), typed chat through the hub. Messages the router sends to the phone get an honest note: the phone models aren't in the app yet. |
 | Tasks | Real data through the hub: agent work plus Riley's own to-dos (add, tick with the ring, swipe left to delete, Undo for 5 s). Only his own to-dos can be deleted; any task can be ticked. |
 | Schedule | Real data through the hub: items Riley adds (plus button: Reminder, Due date, Session) and the desktop's four timers as automatic runs. Swipe with Undo removes his items. Shows 7 days. |
 | Schedule alerts | Phone alarms: reminders at their time, sessions 10 min early, due dates 8 PM the night before and 9 AM on the day, all-day items 9 AM. Desktop runs never alert. |
-| Make | Sample data only. |
+| Cards | Hourly cards from the hub. Cards took Make's place in the bottom bar (Riley, Dec 19 2026). |
 | Settings | Groups: Account, Devices, Notifications, Voice, Flint's tools (an on/off switch per tool: web search, files and notes, homelab control, email search and read), Privacy, then Sign out. No Usage row. The switches are saved in the app only; nothing reads them yet. |
 | Channels | Every chat and message carries a channel id; only "Everything" exists. |
 | Voice | Tap to talk works end to end (#21, #26): audio streams to the hub's Nemotron speech-to-text, live words show while he talks, the text sends right away, and the reply is spoken sentence by sentence. A tap during a spoken reply stops it and listens. Riley tested the voice-jam fix on the Fold Dec 17: "they both work". Not yet seen on the Fold: the talk button during a spoken reply. The voice pill fits the 360 dp cover screen. |

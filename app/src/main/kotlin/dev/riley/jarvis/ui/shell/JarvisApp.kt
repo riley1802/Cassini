@@ -49,7 +49,6 @@ import dev.riley.jarvis.ui.chat.ChatScreen
 import dev.riley.jarvis.ui.chat.rememberAttachmentPickers
 import dev.riley.jarvis.ui.chat.ChatViewModel
 import dev.riley.jarvis.ui.components.JarvisSheet
-import dev.riley.jarvis.ui.make.MakeScreen
 import dev.riley.jarvis.ui.settings.MeteredDownloadDialog
 import dev.riley.jarvis.ui.settings.SettingsActions
 import dev.riley.jarvis.ui.settings.SpeechPickerState
@@ -64,6 +63,8 @@ import dev.riley.jarvis.ui.health.HealthScreen
 import dev.riley.jarvis.ui.health.MedSheetContent
 import dev.riley.jarvis.ui.health.HealthViewModel
 import androidx.health.connect.client.PermissionController
+import dev.riley.jarvis.ui.cards.CardsScreen
+import dev.riley.jarvis.ui.cards.CardsViewModel
 import dev.riley.jarvis.ui.tasks.TasksScreen
 import dev.riley.jarvis.ui.tasks.TasksViewModel
 import dev.riley.jarvis.ui.theme.JarvisMotion
@@ -77,7 +78,13 @@ enum class Overlay { None, Settings, AddToChat, AddSchedule, LogMed }
  * Owns only navigation state; each screen's data comes from its ViewModel.
  */
 @Composable
-fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = null, onTabOpened: () -> Unit = {}) {
+fun JarvisApp(
+    graph: AppGraph,
+    hubStatus: HubStatus? = null,
+    openTab: Tab? = null,
+    openCard: String? = null,
+    onTabOpened: () -> Unit = {},
+) {
     val chatVm = viewModel { ChatViewModel(graph.chat, graph.voice, graph.attachments, dictation = graph.dictation) }
     val healthChatVm = viewModel(key = "healthChat") {
         ChatViewModel(
@@ -89,6 +96,7 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
         HealthViewModel(graph.health, graph.healthConnect, graph::syncHealthConnect, graph.recentMeds)
     }
     val tasksVm = viewModel { TasksViewModel(graph.tasks) }
+    val cardsVm = viewModel { CardsViewModel(graph.cards) }
     val settingsVm = viewModel { SettingsViewModel(graph.settings) }
     val scheduleVm = viewModel { ScheduleViewModel(graph.schedule) }
 
@@ -105,11 +113,14 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
     val speechAsking by graph.speech.asking.collectAsStateWithLifecycle()
 
     // Opened from a Schedule alert: straight to that tab, with nothing covering it.
-    LaunchedEffect(openTab) {
+    LaunchedEffect(openTab, openCard) {
         if (openTab != null) {
             tab = openTab
             overlay = Overlay.None
             drawerOpen = false
+            if (openTab == Tab.Cards && openCard != null) {
+                cardsVm.openDeepById(openCard)
+            }
             onTabOpened()
         }
     }
@@ -168,11 +179,7 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                             overlay = Overlay.AddToChat
                         }
                         Tab.Tasks -> TasksTab(tasksVm)
-                        Tab.Make -> MakeScreen(
-                            templates = graph.workspace.templates,
-                            artifacts = graph.workspace.artifacts,
-                            onNew = { tab = Tab.Chat },
-                        )
+                        Tab.Cards -> CardsTab(cardsVm)
                         Tab.Schedule -> ScheduleTab(scheduleVm) { overlay = Overlay.AddSchedule }
                         Tab.Health -> HealthTab(
                             vm = healthVm,
@@ -303,6 +310,22 @@ private fun ChatTab(
         onLoadOlder = vm::loadOlder,
         aboveChips = aboveChips,
         onUndoChange = vm::undoChange,
+    )
+}
+
+@Composable
+private fun CardsTab(vm: CardsViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    CardsScreen(
+        ui = ui,
+        onOpenDeep = vm::openDeep,
+        onArchive = vm::archive,
+        onUndo = vm::undo,
+        onShowArchive = vm::showArchive,
+        onShowStack = vm::showStack,
+        onLoadMoreArchive = vm::loadMoreArchive,
+        onCloseDeep = vm::closeDeep,
+        onRetryDeep = vm::retryDeep,
     )
 }
 
