@@ -39,7 +39,9 @@ async def test_prompt_assembly_order_with_fake_files(stack):
     idx_user = sys_text.index("FAKE_USER_LINE")
     assert idx_sys < idx_soul < idx_op < idx_op_last < idx_user
     assert "non_core_op_extra" not in sys_text
-    assert sent[1] == {"role": "user", "content": "hello cassini"}
+    assert sent[1]["role"] == "user"
+    assert sent[1]["content"].startswith("[Current time:")
+    assert sent[1]["content"].endswith("\nhello cassini")
 
 
 async def test_cassini_files_keep_full_version_history(dsn):

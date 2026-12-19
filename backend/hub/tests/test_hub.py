@@ -153,7 +153,11 @@ async def test_flint_gets_the_whole_chat(stack):
     sent = stack.flint.requests[-1]["messages"]
     assert sent[0]["role"] == "system"
     roles = [(m["role"], m["content"]) for m in sent[1:]]
-    assert roles == [("user", "one"), ("assistant", "Hello from Flint."), ("user", "two")]
+    assert roles[0] == ("user", "one")
+    assert roles[1] == ("assistant", "Hello from Flint.")
+    assert roles[2][0] == "user"
+    assert roles[2][1].startswith("[Current time:")
+    assert roles[2][1].endswith("\ntwo")
 
 
 async def test_flint_gets_only_the_newest_40_messages(stack):
@@ -179,7 +183,10 @@ async def test_flint_gets_only_the_newest_40_messages(stack):
     assert sent[0]["role"] == "system"
     chat_sent = sent[1:]
     assert len(chat_sent) == 40
-    assert [m["content"] for m in chat_sent] == [f"msg {i}" for i in range(60, 100)]
+    contents = [m["content"] for m in chat_sent]
+    assert contents[:-1] == [f"msg {i}" for i in range(60, 99)]
+    assert contents[-1].startswith("[Current time:")
+    assert contents[-1].endswith("\nmsg 99")
     assert [m["role"] for m in chat_sent] == [
         "user" if (i % 2 == 0 or i == 99) else "assistant" for i in range(60, 100)
     ]
