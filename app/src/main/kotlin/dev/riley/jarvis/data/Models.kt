@@ -287,3 +287,35 @@ data class ScheduledItem(
     /** Anything added by Riley or an agent can be swiped away; the desktop's timer runs can't. */
     val deletable: Boolean get() = kind != ScheduleKind.AutomaticRun
 }
+
+data class CardSource(
+    val title: String,
+    val url: String,
+    val feed: String,
+    val published: String?,
+)
+
+/** One hourly card from the hub. */
+data class CassiniCard(
+    val id: String,
+    val day: String,
+    val slotHour: Int,
+    val slotLabel: String,
+    val topic: String,
+    val status: String,
+    val title: String,
+    val summary: String,
+    val sources: List<CardSource>,
+    val createdAt: String,
+    val archivedAt: String? = null,
+) {
+    val slotDisplay: String
+        get() {
+            val topicLabel = when (topic) {
+                "U.S. news" -> "U.S. news"
+                "Cassini picks" -> "Cassini picks"
+                else -> topic.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+            return "$slotLabel - $topicLabel"
+        }
+}

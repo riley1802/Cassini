@@ -12,6 +12,8 @@ import dev.riley.jarvis.data.FakeTaskRepository
 import dev.riley.jarvis.data.FakeVoiceController
 import dev.riley.jarvis.data.FakeWorkspaceRepository
 import dev.riley.jarvis.data.FakeHealthRepository
+import dev.riley.jarvis.data.FakeCardsRepository
+import dev.riley.jarvis.data.CardRepository
 import dev.riley.jarvis.data.HealthRepository
 import dev.riley.jarvis.data.PrefsRecentMedsStore
 import dev.riley.jarvis.data.RecentMedsStore
@@ -36,6 +38,7 @@ import dev.riley.jarvis.data.voice.HubVoiceController
 import dev.riley.jarvis.data.hub.HubScheduleRepository
 import dev.riley.jarvis.data.hub.HubTaskRepository
 import dev.riley.jarvis.data.hub.HubHealthRepository
+import dev.riley.jarvis.data.hub.HubCardsRepository
 import dev.riley.jarvis.data.hub.PrefsChatIdStore
 import dev.riley.jarvis.alerts.AlertScheduler
 import dev.riley.jarvis.alerts.HealthCheckinAlerts
@@ -74,6 +77,7 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     val recentMeds: RecentMedsStore =
         PrefsRecentMedsStore(context.applicationContext.getSharedPreferences("health", Context.MODE_PRIVATE))
     val health: HealthRepository = if (sampleData) FakeHealthRepository() else HubHealthRepository(hub, appScope)
+    val cards: CardRepository = if (sampleData) FakeCardsRepository() else HubCardsRepository(hub, appScope)
     val workspace: WorkspaceRepository = FakeWorkspaceRepository()
     val settings: SettingsRepository = FakeSettingsRepository()
     /** Speech-to-text on the phone: the picked Moonshine model, downloaded when picked. */

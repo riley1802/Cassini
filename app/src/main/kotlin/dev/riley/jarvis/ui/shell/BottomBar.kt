@@ -45,6 +45,7 @@ enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: Image
     Make("Make", JarvisIcons.Make, JarvisIcons.MakeFilled),
     Schedule("Schedule", JarvisIcons.Clock, JarvisIcons.ClockFilled),
     Health("Health", HealthIcons.HeartPulse, HealthIcons.HeartPulseFilled),
+    Cards("Cards", JarvisIcons.Cards, JarvisIcons.CardsFilled),
 }
 
 private val PILL_TABS = listOf(Tab.Chat, Tab.Tasks, Tab.Make, Tab.Schedule)

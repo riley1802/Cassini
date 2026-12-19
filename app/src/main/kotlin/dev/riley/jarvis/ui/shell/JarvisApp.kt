@@ -64,6 +64,8 @@ import dev.riley.jarvis.ui.health.HealthScreen
 import dev.riley.jarvis.ui.health.MedSheetContent
 import dev.riley.jarvis.ui.health.HealthViewModel
 import androidx.health.connect.client.PermissionController
+import dev.riley.jarvis.ui.cards.CardsScreen
+import dev.riley.jarvis.ui.cards.CardsViewModel
 import dev.riley.jarvis.ui.tasks.TasksScreen
 import dev.riley.jarvis.ui.tasks.TasksViewModel
 import dev.riley.jarvis.ui.theme.JarvisMotion
@@ -89,6 +91,7 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
         HealthViewModel(graph.health, graph.healthConnect, graph::syncHealthConnect, graph.recentMeds)
     }
     val tasksVm = viewModel { TasksViewModel(graph.tasks) }
+    val cardsVm = viewModel { CardsViewModel(graph.cards) }
     val settingsVm = viewModel { SettingsViewModel(graph.settings) }
     val scheduleVm = viewModel { ScheduleViewModel(graph.schedule) }
 
@@ -174,6 +177,7 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                             onNew = { tab = Tab.Chat },
                         )
                         Tab.Schedule -> ScheduleTab(scheduleVm) { overlay = Overlay.AddSchedule }
+                        Tab.Cards -> CardsTab(cardsVm)
                         Tab.Health -> HealthTab(
                             vm = healthVm,
                             healthChatVm = healthChatVm,
@@ -303,6 +307,22 @@ private fun ChatTab(
         onLoadOlder = vm::loadOlder,
         aboveChips = aboveChips,
         onUndoChange = vm::undoChange,
+    )
+}
+
+@Composable
+private fun CardsTab(vm: CardsViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    CardsScreen(
+        ui = ui,
+        onOpenDeep = vm::openDeep,
+        onArchive = vm::archive,
+        onUndo = vm::undo,
+        onShowArchive = vm::showArchive,
+        onShowStack = vm::showStack,
+        onLoadMoreArchive = vm::loadMoreArchive,
+        onCloseDeep = vm::closeDeep,
+        onRetryDeep = vm::retryDeep,
     )
 }
 

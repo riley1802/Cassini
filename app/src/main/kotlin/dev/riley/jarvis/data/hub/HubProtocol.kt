@@ -68,6 +68,22 @@ data class HubHealthLogItem(
 /** One med from the hub's history: its name as last written, and when it was last logged. */
 data class HubHealthMed(val title: String, val lastAt: String)
 
+data class HubCardSource(val title: String, val url: String, val feed: String, val published: String?)
+
+data class HubCard(
+    val id: String,
+    val day: String,
+    val slotHour: Int,
+    val slotLabel: String,
+    val topic: String,
+    val status: String,
+    val title: String,
+    val summary: String,
+    val sources: List<HubCardSource>,
+    val createdAt: String,
+    val archivedAt: String?,
+)
+
 data class HubHealthPlanItem(
     val id: String,
     val kind: String,
@@ -171,6 +187,18 @@ sealed interface HubIn {
     data class VoiceFinal(val clientId: String, val text: String) : HubIn
     data class VoiceSay(val messageId: String, val seq: Int, val audio: ByteArray, val last: Boolean) : HubIn
     data class VoiceError(val clientId: String?, val text: String, val reason: String) : HubIn
+    data class Cards(val items: List<HubCard>, val freshrss: String) : HubIn
+    data class CardChanged(val card: HubCard) : HubIn
+    data class CardsArchive(val items: List<HubCard>, val next: String?) : HubIn
+    data class CardNew(val card: HubCard) : HubIn
+    data class CardDeepProgress(val id: String, val stage: String) : HubIn
+    data class CardDeep(
+        val id: String,
+        val markdown: String?,
+        val cached: Boolean,
+        val error: String?,
+        val gaming: Boolean,
+    ) : HubIn
     data class Unknown(val type: String) : HubIn
 
     companion object {
@@ -297,6 +325,18 @@ sealed interface HubIn {
                     last = o.optBoolean("last"),
                 )
                 "voice.error" -> VoiceError(o.str("client_id"), o.optString("text"), o.optString("reason"))
+                "cards" -> Cards(o.optJSONArray("items").objects().mapNotNull(::card), o.optString("freshrss", "ok"))
+                "cards.changed" -> card(o.optJSONObject("card"))?.let(::CardChanged) ?: Unknown(type)
+                "cards.archive" -> CardsArchive(o.optJSONArray("items").objects().mapNotNull(::card), o.str("next"))
+                "cards.new" -> card(o.optJSONObject("card"))?.let(::CardNew) ?: Unknown(type)
+                "cards.deep.progress" -> CardDeepProgress(o.optString("id"), o.optString("stage"))
+                "cards.deep" -> CardDeep(
+                    id = o.optString("id"),
+                    markdown = o.str("markdown"),
+                    cached = o.optBoolean("cached"),
+                    error = o.str("error"),
+                    gaming = o.optBoolean("gaming"),
+                )
                 else -> Unknown(type)
             }
         }
@@ -366,6 +406,25 @@ sealed interface HubIn {
                 status = o.optString("status", "planned"),
                 madeBy = o.optString("made_by", "dreaming"),
                 scheduleItemId = o.str("schedule_item_id"),
+            )
+        }
+
+        private fun card(o: JSONObject?): HubCard? {
+            val id = o?.str("id") ?: return null
+            return HubCard(
+                id = id,
+                day = o.optString("day"),
+                slotHour = o.optInt("slot_hour"),
+                slotLabel = o.optString("slot_label"),
+                topic = o.optString("topic"),
+                status = o.optString("status", "active"),
+                title = o.optString("title"),
+                summary = o.optString("summary"),
+                sources = o.optJSONArray("source_items").objects().map {
+                    HubCardSource(it.optString("title"), it.optString("url"), it.optString("feed"), it.str("published"))
+                },
+                createdAt = o.optString("created_at"),
+                archivedAt = o.str("archived_at"),
             )
         }
 
@@ -556,6 +615,22 @@ sealed interface HubOut {
             if (date != null) o.put("date", date)
             if (time != null) o.put("time", time)
         }
+    }
+    data object CardsList : HubOut { override val type = "cards.list" }
+    data class CardsArchive(val id: String) : HubOut {
+        override val type = "cards.archive"
+        override fun fields(o: JSONObject) { o.put("id", id) }
+    }
+    data class CardsArchived(val before: String? = null, val limit: Int? = null) : HubOut {
+        override val type = "cards.archived"
+        override fun fields(o: JSONObject) {
+            if (before != null) o.put("before", before)
+            if (limit != null) o.put("limit", limit)
+        }
+    }
+    data class CardsDeep(val id: String) : HubOut {
+        override val type = "cards.deep"
+        override fun fields(o: JSONObject) { o.put("id", id) }
     }
     data object VoiceHush : HubOut { override val type = "voice.hush" }
     data class ToolUndo(val id: String) : HubOut {
