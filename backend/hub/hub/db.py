@@ -351,6 +351,29 @@ MIGRATIONS = [
     );
     CREATE INDEX health_checkins_day ON health_checkins (on_date, kind, sent_at DESC);
     """,
+    # 13: hourly Cards from FreshRSS (Riley's picks, Dec 19 2026).
+    """
+    CREATE TABLE cards (
+        id            uuid PRIMARY KEY,
+        day           date NOT NULL,
+        slot_hour     int NOT NULL CHECK (slot_hour >= 0 AND slot_hour <= 23),
+        slot_label    text NOT NULL,
+        topic         text NOT NULL,
+        status        text NOT NULL CHECK (status IN ('active', 'archived')),
+        title         text NOT NULL,
+        summary       text NOT NULL,
+        source_items  jsonb NOT NULL,
+        deep_page     text,
+        deep_page_at  timestamptz,
+        notable       boolean NOT NULL DEFAULT false,
+        popped_at     timestamptz,
+        created_at    timestamptz NOT NULL DEFAULT now(),
+        archived_at   timestamptz,
+        UNIQUE (day, slot_hour)
+    );
+    CREATE INDEX cards_active ON cards (created_at DESC) WHERE status = 'active';
+    CREATE INDEX cards_archived ON cards (archived_at DESC, created_at DESC) WHERE status = 'archived';
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
@@ -1531,6 +1554,85 @@ class Store:
             _uuid(checkin_id),
         )
 
+    _CARD_COLS = (
+        "id, day, slot_hour, slot_label, topic, status, title, summary, source_items,"
+        " deep_page, deep_page_at, notable, popped_at, created_at, archived_at"
+    )
+
+    async def add_card(self, *, day, slot_hour, slot_label, topic, title, summary,
+                       source_items, notable=False):
+        return await self.pool.fetchrow(
+            f"INSERT INTO cards (id, day, slot_hour, slot_label, topic, status, title,"
+            f" summary, source_items, notable)"
+            f" VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9)"
+            f" RETURNING {self._CARD_COLS}",
+            uuid.uuid4(), day, slot_hour, slot_label, topic, title, summary,
+            source_items, notable,
+        )
+
+    async def get_card(self, card_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._CARD_COLS} FROM cards WHERE id = $1",
+            _uuid(card_id),
+        )
+
+    async def get_card_slot(self, day, slot_hour):
+        return await self.pool.fetchrow(
+            f"SELECT {self._CARD_COLS} FROM cards WHERE day = $1 AND slot_hour = $2",
+            day, slot_hour,
+        )
+
+    async def list_active_cards(self):
+        return await self.pool.fetch(
+            f"SELECT {self._CARD_COLS} FROM cards WHERE status = 'active'"
+            " ORDER BY created_at DESC, id DESC"
+        )
+
+    async def archive_card(self, card_id):
+        return await self.pool.fetchrow(
+            f"UPDATE cards SET status = 'archived', archived_at = now()"
+            f" WHERE id = $1 AND status = 'active' RETURNING {self._CARD_COLS}",
+            _uuid(card_id),
+        )
+
+    async def list_archived_cards(self, before=None, limit=20):
+        if before is None:
+            return await self.pool.fetch(
+                f"SELECT {self._CARD_COLS} FROM cards WHERE status = 'archived'"
+                " ORDER BY archived_at DESC, created_at DESC, id DESC LIMIT $1",
+                limit + 1,
+            )
+        stamp, cid = before
+        return await self.pool.fetch(
+            f"SELECT {self._CARD_COLS} FROM cards WHERE status = 'archived'"
+            " AND (archived_at, id) < ($1, $2)"
+            " ORDER BY archived_at DESC, created_at DESC, id DESC LIMIT $3",
+            stamp, cid, limit + 1,
+        )
+
+    async def set_card_deep_page(self, card_id, markdown):
+        return await self.pool.fetchrow(
+            f"UPDATE cards SET deep_page = $2, deep_page_at = now()"
+            f" WHERE id = $1 RETURNING {self._CARD_COLS}",
+            _uuid(card_id), markdown,
+        )
+
+    async def card_source_urls_since(self, since):
+        rows = await self.pool.fetch(
+            "SELECT source_items FROM cards WHERE created_at >= $1",
+            since,
+        )
+        urls = set()
+        for row in rows:
+            items = row["source_items"] or []
+            if isinstance(items, str):
+                items = json.loads(items)
+            for item in items:
+                url = item.get("url")
+                if url:
+                    urls.add(url)
+        return urls
+
 
 def _iso(t):
     return t.isoformat() if t is not None else None
@@ -1602,6 +1704,35 @@ def _strip_line(text, target, *, is_opinions=False):
             continue
         kept.append(raw)
     return "\n".join(kept)
+
+
+def card_json(r):
+    sources = r["source_items"] or []
+    if isinstance(sources, str):
+        sources = json.loads(sources)
+    return {
+        "id": str(r["id"]),
+        "day": r["day"].isoformat(),
+        "slot_hour": r["slot_hour"],
+        "slot_label": r["slot_label"],
+        "topic": r["topic"],
+        "status": r["status"],
+        "title": r["title"],
+        "summary": r["summary"],
+        "source_items": [
+            {
+                "title": s.get("title") or "",
+                "url": s.get("url") or "",
+                "feed": s.get("feed") or "",
+                "published": s.get("published"),
+            }
+            for s in sources
+        ],
+        "deep_page": r["deep_page"],
+        "notable": bool(r["notable"]),
+        "created_at": _iso(r["created_at"]),
+        "archived_at": _iso(r["archived_at"]) if r["archived_at"] is not None else None,
+    }
 
 
 def _uuid(value):

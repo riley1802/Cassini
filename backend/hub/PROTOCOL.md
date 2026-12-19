@@ -105,6 +105,10 @@ switches. An answer with no text is sent as `chat.error`.
 | `health.get` | optional `date` (`YYYY-MM-DD`, default today) | request a day's Health plan, logged items, and check-ins; answered with `health.day` |
 | `health.log.add` | `client_id`, `kind` (`meal`/`snack`/`water`/`med`/`note`), `title`, optional `detail`, `value`, `unit`, `date`, `time` | log a quick health button entry from the app; answered with `health.log.ack` and broadcasts `health.day` |
 | `health.meds.get` | optional `limit` (1 to 20, default 8) | the meds ever logged, newest first, one per name (ignoring case), whoever logged them (button, chat or sync); answered with `health.meds` |
+| `cards.list` | | answered with `cards`: active cards, newest first |
+| `cards.archive` | `id` | archive one card (nothing is deleted); broadcasts `cards.changed` |
+| `cards.archived` | optional `before`, optional `limit` (1 to 50, default 20) | a page of archived cards, newest first; answered with `cards.archive` |
+| `cards.deep` | `id` | returns the cached deep page, or writes it; sends `cards.deep.progress` then `cards.deep` |
 | `ping` | optional `t` | answered with `pong` and the same `t` (also before sign-in) |
 
 `mode` is `auto`, `fast`, `smart` or `flint`. A new chat starts on `auto`.
@@ -148,6 +152,12 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `health.log.ack` | `client_id`, `entry` | confirms `health.log.add` was stored (`source: button`) |
 | `health.meds` | `meds` (newest first: `title`, `last_at`) | the answer to `health.meds.get`: the Med sheet's list. Undone (deleted) entries are not counted |
 | `health.checkin` | `id`, `kind` (`meal`/`water`), `title`, `body`, `date`, `sent_at` | a spaced health check-in alert when food or water hasn't been logged for the configured gap and no non-health Schedule item is active |
+| `cards` | `items`: cards, `freshrss` (`ok` / `not_set_up`) | active cards, newest first |
+| `cards.changed` | `card` | a card was archived, to every device |
+| `cards.archive` | `items`: cards, `next` (pass it as `before` for the next page; null when there is nothing older) | one page of archived cards |
+| `cards.new` | `card` | a new card was written, to every device |
+| `cards.deep.progress` | `id`, `stage` (`writing`) | the hub is writing the deep page |
+| `cards.deep` | `id`, `markdown` (or null), `cached`, optional `error`, optional `gaming` | the deep page, or why it couldn't be written. `gaming: true` means a game is running on Minty and no model was loaded |
 | `error` | `for`, `client_id`, `id` (when the message had one), `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take; `text` can be shown as is |
 
 ## Flint's stages
@@ -211,6 +221,25 @@ stored; the hub asks systemd when each timer it is set to show fires next
 carry `unit` (the timer's name) and `by: desktop`, and only runs still to
 come are listed. `automatic` on `schedule` is `off` when no timers are set,
 and `unavailable` when one couldn't be read; the rest are still listed.
+
+## Cards
+
+A card:
+
+```json
+{"id": "uuid", "day": "2026-12-19", "slot_hour": 15, "slot_label": "3 PM",
+ "topic": "homelab", "status": "active", "title": "...", "summary": "...",
+ "source_items": [{"title": "...", "url": "https://...", "feed": "...", "published": "..."}],
+ "deep_page": null, "notable": false,
+ "created_at": "2026-12-19T21:00:00+00:00", "archived_at": null}
+```
+
+`day` is the card day in America/Chicago: midnight (hour 0) belongs to the
+day that started at 10 AM. `status` is `active` or `archived`. Archive never
+deletes. Pop-up notifications are not in the protocol yet.
+
+`freshrss` on `cards` is `not_set_up` when `JARVIS_FRESHRSS_PASSWORD_FILE` is
+unset; the hub then writes no cards.
 
 ## Voice
 
