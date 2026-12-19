@@ -20,6 +20,7 @@ CARD_JSON = json.dumps({
     "title": "Self-host release",
     "summary": "Version 2 is out. It fixes backups. That matters if you self-host.",
     "notable": False,
+    "score": 5,
 })
 
 
@@ -82,7 +83,7 @@ async def test_migration_13_on_empty_db_and_from_step_12(dsn):
     steps = await con.fetchval("SELECT max(step) FROM schema_steps")
     tables = await con.fetchval("SELECT to_regclass('cards')")
     await con.close()
-    assert steps == 13
+    assert steps == 14
     assert tables == "cards"
 
     name = dsn.split("/")[-1].split("?")[0]
@@ -90,13 +91,15 @@ async def test_migration_13_on_empty_db_and_from_step_12(dsn):
     # apply steps by hand on a second empty database via the same dsn fixture
     # after dropping to simulate step 12 only.
     con = await asyncpg.connect(dsn)
+    await con.execute("DROP TABLE card_popups")
     await con.execute("DROP TABLE cards")
-    await con.execute("DELETE FROM schema_steps WHERE step = 13")
+    await con.execute("DELETE FROM schema_steps WHERE step >= 13")
     await db.migrate(con)
     tables = await con.fetchval("SELECT to_regclass('cards')")
+    popups = await con.fetchval("SELECT to_regclass('card_popups')")
     steps = await con.fetchval("SELECT max(step) FROM schema_steps")
     await con.close()
-    assert tables == "cards" and steps == 13
+    assert tables == "cards" and popups == "card_popups" and steps == 14
 
 
 async def _ready_stack(dsn, fake):
@@ -257,6 +260,106 @@ async def test_protocol_list_archive_and_cards_new(dsn):
             await ws.send(json.dumps({"type": "cards.archived", "limit": 10}))
             archived = await recv(ws)
             assert archived["type"] == "cards.archive" and archived["items"][0]["id"] == cid
+    finally:
+        await _close_ready(cm, server, task)
+
+
+def _score_json(score):
+    return json.dumps({
+        "pick_index": 0,
+        "title": "Self-host release",
+        "summary": "Version 2 is out. It fixes backups. That matters if you self-host.",
+        "notable": False,
+        "score": score,
+    })
+
+
+async def test_score_is_stored_from_the_card_call(dsn):
+    fake = FakeFreshRSS()
+    stack, cm, server, task = await _ready_stack(dsn, fake)
+    try:
+        stack.flint.answer = [_score_json(8)]
+        made = await stack.hub.cards.tick(now=utc_at(2026, 12, 19, 14, 5))
+        assert made and made[0]["score"] == 8
+        row = await stack.hub.store.get_card(made[0]["id"])
+        assert row["score"] == 8
+    finally:
+        await _close_ready(cm, server, task)
+
+
+async def test_score_below_nine_does_not_popup(dsn):
+    fake = FakeFreshRSS()
+    stack, cm, server, task = await _ready_stack(dsn, fake)
+    events = []
+    orig = stack.hub.broadcast
+
+    async def capture(event):
+        events.append(event)
+        await orig(event)
+
+    stack.hub.broadcast = capture
+    try:
+        stack.flint.answer = [_score_json(8)]
+        made = await stack.hub.cards.tick(now=utc_at(2026, 12, 19, 14, 5))
+        assert made
+        assert not any(e.get("type") == "cards.popup" for e in events)
+        assert await stack.hub.store.card_popup_for_day(utc_at(2026, 12, 19, 14, 5).astimezone(CHICAGO).date()) is None
+    finally:
+        await _close_ready(cm, server, task)
+
+
+async def test_second_high_score_same_day_does_not_popup(dsn):
+    fake = FakeFreshRSS()
+    stack, cm, server, task = await _ready_stack(dsn, fake)
+    events = []
+    orig = stack.hub.broadcast
+
+    async def capture(event):
+        events.append(event)
+        await orig(event)
+
+    stack.hub.broadcast = capture
+    try:
+        stack.flint.answer = [_score_json(9)]
+        first = await stack.hub.cards.tick(now=utc_at(2026, 12, 19, 14, 5))
+        assert first
+        fake.items[0]["unread"] = True
+        fake.items[0]["categories"] = ["user/-/label/Gaming"]
+        fake.items[0]["canonical"] = [{"href": "https://example.test/game-popup"}]
+        stack.flint.answer = [_score_json(10)]
+        second = await stack.hub.cards.tick(now=utc_at(2026, 12, 19, 17, 5))
+        assert second
+        popups = [e for e in events if e.get("type") == "cards.popup"]
+        assert len(popups) == 1
+        assert popups[0]["id"] == str(first[0]["id"])
+        stored = await stack.hub.store.card_popup_for_day(utc_at(2026, 12, 19, 14, 5).astimezone(CHICAGO).date())
+        assert str(stored["card_id"]) == str(first[0]["id"])
+    finally:
+        await _close_ready(cm, server, task)
+
+
+async def test_popup_day_resets_on_a_new_local_date(dsn):
+    fake = FakeFreshRSS()
+    stack, cm, server, task = await _ready_stack(dsn, fake)
+    events = []
+    orig = stack.hub.broadcast
+
+    async def capture(event):
+        events.append(event)
+        await orig(event)
+
+    stack.hub.broadcast = capture
+    try:
+        stack.flint.answer = [_score_json(9)]
+        first = await stack.hub.cards.tick(now=utc_at(2026, 12, 19, 14, 5))
+        assert first
+        fake.items[0]["unread"] = True
+        fake.items[0]["canonical"] = [{"href": "https://example.test/next-day"}]
+        stack.flint.answer = [_score_json(9)]
+        second = await stack.hub.cards.tick(now=utc_at(2026, 12, 20, 14, 5))
+        assert second
+        popups = [e for e in events if e.get("type") == "cards.popup"]
+        assert [p["id"] for p in popups] == [str(first[0]["id"]), str(second[0]["id"])]
     finally:
         await _close_ready(cm, server, task)
 

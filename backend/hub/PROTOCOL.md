@@ -156,6 +156,7 @@ connection) is safe: the hub answers the same `chat.ack` with
 | `cards.changed` | `card` | a card was archived, to every device |
 | `cards.archive` | `items`: cards, `next` (pass it as `before` for the next page; null when there is nothing older) | one page of archived cards |
 | `cards.new` | `card` | a new card was written, to every device |
+| `cards.popup` | `id`, `title`, `summary`, `score` | a card scored 9 or 10 and is the one pop-up for this America/Chicago calendar day |
 | `cards.deep.progress` | `id`, `stage` (`writing`) | the hub is writing the deep page |
 | `cards.deep` | `id`, `markdown` (or null), `cached`, optional `error`, optional `gaming` | the deep page, or why it couldn't be written. `gaming: true` means a game is running on Minty and no model was loaded |
 | `error` | `for`, `client_id`, `id` (when the message had one), `text`, (`reason: sign_in_first` before sign-in) | the app sent something the hub can't take; `text` can be shown as is |
@@ -230,13 +231,16 @@ A card:
 {"id": "uuid", "day": "2026-12-19", "slot_hour": 15, "slot_label": "3 PM",
  "topic": "homelab", "status": "active", "title": "...", "summary": "...",
  "source_items": [{"title": "...", "url": "https://...", "feed": "...", "published": "..."}],
- "deep_page": null, "notable": false,
+ "deep_page": null, "notable": false, "score": 7,
  "created_at": "2026-12-19T21:00:00+00:00", "archived_at": null}
 ```
 
 `day` is the card day in America/Chicago: midnight (hour 0) belongs to the
 day that started at 10 AM. `status` is `active` or `archived`. Archive never
-deletes. Pop-up notifications are not in the protocol yet.
+deletes. `score` is 1 to 10 from the same model call that wrote the card.
+A card pops up (`cards.popup`) only if `score` is 9 or 10, and at most once
+per America/Chicago calendar day. The hub stores that day's pop-up so a
+restart cannot send a second one.
 
 `freshrss` on `cards` is `not_set_up` when `JARVIS_FRESHRSS_PASSWORD_FILE` is
 unset; the hub then writes no cards.
