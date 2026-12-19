@@ -520,3 +520,27 @@ async def test_a_stream_that_gets_no_audio_is_given_up(voice, monkeypatch):
         assert err["client_id"] == "quiet" and err["reason"] == "empty"
         assert await _stt_closed(voice)
         await _fresh_stream_works(voice, ws)
+
+
+async def test_a_turn_the_phone_transcribed_is_answered_and_spoken(voice):
+    """voice.text: no audio, no desktop speech-to-text, but the reply is still spoken here."""
+    from websockets.asyncio.client import connect
+    async with connect(voice.url) as ws:
+        assert (await recv(ws))["type"] == "ready"
+        await ws.send(json.dumps({"type": "auth.pin", "pin": voice.pin}))
+        assert (await recv(ws))["type"] == "auth.ok"
+        await ws.send(json.dumps({"type": "voice.text", "client_id": "t-1", "mode": "flint", "text": "  what time is it  "}))
+        seen = await gather(ws, _done)
+        ack = next(e for e in seen if e["type"] == "chat.ack")
+        assert ack["client_id"] == "t-1"
+        assert says(seen) and says(seen)[-1]["last"] is True
+        # The same turn again (a resend): same ack, marked duplicate, nothing answered twice.
+        await ws.send(json.dumps({"type": "voice.text", "client_id": "t-1", "text": "what time is it"}))
+        again = await gather(ws, lambda s: any(e["type"] == "chat.ack" for e in s))
+        assert next(e for e in again if e["type"] == "chat.ack")["duplicate"] is True
+        # An empty turn is refused.
+        await ws.send(json.dumps({"type": "voice.text", "client_id": "t-2", "text": "   "}))
+        bad = await gather(ws, lambda s: any(e["type"] == "error" for e in s))
+        assert any(e["type"] == "error" for e in bad)
+    assert voice.stt.starts == [] and voice.stt.packets == []  # the desktop speech-to-text was never used
+    assert voice.flint.requests[-1]["messages"][-1]["content"] == "what time is it"

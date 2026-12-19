@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -123,11 +124,25 @@ class ScreensTest {
     @Test fun settings_toggleAndDone() {
         rule.onNodeWithTag("avatarButton").performClick()
         rule.onNodeWithTag("settingsSheet").assertIsDisplayed()
-        rule.onNodeWithTag("rowBadges").performClick()
-        rule.onNodeWithTag("rowSpeed").performClick()
-        rule.onNodeWithText("Fast").assertIsDisplayed()
+        rule.onNodeWithTag("rowBadges").performScrollTo().performClick()
+        rule.onNodeWithTag("rowSpeed").performScrollTo().performClick()
+        // The row, not the text "Fast": a model chip in the chat behind the sheet says Fast too.
+        rule.onNodeWithTag("rowSpeed").assertTextContains("Fast", substring = true)
         rule.onNodeWithTag("settingsDone").performClick()
         rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("settingsSheet")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun settings_speechModelsAreMoonshineOnlyAndSmallIsInUse() {
+        rule.onNodeWithTag("avatarButton").performClick()
+        rule.onNodeWithTag("settingsSheet").assertIsDisplayed()
+        listOf("Tiny", "Small", "Medium").forEach { rule.onNodeWithTag("rowSpeech:$it").performScrollTo().assertIsDisplayed() }
+        rule.onNodeWithText("Moonshine v2 Small").assertIsDisplayed()
+        rule.onNodeWithText("In use").assertIsDisplayed()
+        rule.onNodeWithText("Nemotron", substring = true).assertDoesNotExist()
+        // Picking another model moves "In use" to it.
+        rule.onNodeWithTag("rowSpeech:Medium").performScrollTo().performClick()
+        rule.waitUntil(3_000) { rule.onAllNodesWithText("In use").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithTag("rowSpeech:Medium").assertTextContains("In use", substring = true)
     }
 
     @Test fun addToChat_sheetShowsThePickers() {

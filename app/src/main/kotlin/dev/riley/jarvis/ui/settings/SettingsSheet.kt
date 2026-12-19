@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import dev.riley.jarvis.data.FlintTool
 import dev.riley.jarvis.data.JarvisSettings
+import dev.riley.jarvis.data.voice.SpeechModel
+import dev.riley.jarvis.data.voice.SpeechModelStatus
 import dev.riley.jarvis.ui.components.Avatar
 import dev.riley.jarvis.ui.components.Group
 import dev.riley.jarvis.ui.components.GroupRow
@@ -37,11 +39,33 @@ class SettingsActions(
     val onShareLocation: (Boolean) -> Unit,
     val onCycleSpeed: () -> Unit,
     val onTool: (FlintTool, Boolean) -> Unit,
+    val onSpeechModel: (SpeechModel) -> Unit,
 )
+
+/** Which speech model is picked, and where each one stands on this phone. */
+data class SpeechPickerState(
+    val selected: SpeechModel,
+    val status: Map<SpeechModel, SpeechModelStatus>,
+)
+
+private fun speechLine(model: SpeechModel, status: SpeechModelStatus?): String {
+    val size = "${model.parameters} parameters, ${model.sizeMb} MB"
+    return when (status) {
+        is SpeechModelStatus.Ready -> "$size. On this phone."
+        is SpeechModelStatus.Downloading -> "$size. Downloading ${(status.fraction * 100).toInt()}%."
+        is SpeechModelStatus.Failed -> "$size. Download failed: ${status.reason}. Tap to try again."
+        else -> "$size. Downloads when you pick it."
+    }
+}
 
 /** Body of the Settings sheet: grouped rounded cards, toggles on the right. */
 @Composable
-fun ColumnScope.SettingsSheetContent(settings: JarvisSettings, actions: SettingsActions, onDone: () -> Unit) {
+fun ColumnScope.SettingsSheetContent(
+    settings: JarvisSettings,
+    actions: SettingsActions,
+    speech: SpeechPickerState,
+    onDone: () -> Unit,
+) {
     val c = JarvisTheme.colors
     SheetHeader(
         title = "Settings",
@@ -105,6 +129,21 @@ fun ColumnScope.SettingsSheetContent(settings: JarvisSettings, actions: Settings
                 trailing = RowTrailing.Value(settings.quietHours, chevron = false),
                 isFirst = false,
             )
+        }
+        Group("Speech recognition") {
+            val models = SpeechModel.entries
+            models.forEachIndexed { i, model ->
+                GroupRow(
+                    model.label,
+                    icon = JarvisIcons.Waveform,
+                    subtitle = speechLine(model, speech.status[model]),
+                    trailing = if (model == speech.selected) RowTrailing.Value("In use", chevron = false) else RowTrailing.None,
+                    isFirst = i == 0,
+                    isLast = i == models.lastIndex,
+                    onClick = { actions.onSpeechModel(model) },
+                    modifier = Modifier.testTag("rowSpeech:${model.name}"),
+                )
+            }
         }
         Group("Voice") {
             GroupRow(

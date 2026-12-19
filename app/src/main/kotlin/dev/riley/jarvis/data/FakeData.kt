@@ -1,5 +1,8 @@
 package dev.riley.jarvis.data
 
+import dev.riley.jarvis.data.voice.SpeechModel
+import dev.riley.jarvis.data.voice.SpeechModelFiles
+import dev.riley.jarvis.data.voice.SpeechToText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -272,5 +275,18 @@ class FakeHealthRepository(
 
     override fun clearNotice() {
         _notice.value = null
+    }
+}
+
+/** On-device UI tests: every speech model is already "downloaded", and nothing is recognized. */
+class FakeSpeechModelFiles : SpeechModelFiles {
+    override fun isPresent(model: SpeechModel) = true
+    override fun download(model: SpeechModel, onProgress: (Float) -> Unit) = onProgress(1f)
+    override fun load(model: SpeechModel): SpeechToText = object : SpeechToText {
+        override fun begin(onPartial: (String) -> Unit) {}
+        override fun feed(samples: ShortArray) {}
+        override fun finish() = ""
+        override fun cancel() {}
+        override fun close() {}
     }
 }

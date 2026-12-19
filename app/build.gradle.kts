@@ -19,9 +19,15 @@ android {
     }
 
     buildTypes {
+        // The speech-to-text library ships native code for three CPU types. The phone is arm64, so a
+        // release carries only that; debug adds x86_64 so the emulator can run it.
+        debug {
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
         // Built unsigned. Release builds are signed only with Cassini's key from Nix-forge,
         // which never leaves the desktop, so passkeys and updates always see the same key.
         release {
+            ndk { abiFilters += "arm64-v8a" }
             // Shrinking is off for now: its Compose step needs a Kotlin library the offline
             // build cache doesn't hold. Turning it on later only makes the APK smaller.
             isMinifyEnabled = false
@@ -62,6 +68,7 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play)
     implementation(libs.androidx.health.connect)
+    implementation(libs.moonshine.voice)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

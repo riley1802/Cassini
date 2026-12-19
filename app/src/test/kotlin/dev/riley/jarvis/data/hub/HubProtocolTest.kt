@@ -133,11 +133,13 @@ class HubProtocolTest {
 
     @Test
     fun voiceMessagesRoundTrip() {
-        val clip = JSONObject(HubOut.VoiceClip("c", null, ChatMode.Flint, listOf(byteArrayOf(1, 2))).encode())
-        assertEquals("voice.clip", clip.getString("type"))
-        assertEquals("flint", clip.getString("mode"))
-        assertFalse(clip.has("chat_id"))
-        assertArrayEquals(byteArrayOf(1, 2), Base64.getDecoder().decode(clip.getJSONArray("packets").getString(0)))
+        val text = JSONObject(HubOut.VoiceText("c", "what time is it", null, ChatMode.Flint).encode())
+        assertEquals("voice.text", text.getString("type"))
+        assertEquals("what time is it", text.getString("text"))
+        assertEquals("flint", text.getString("mode"))
+        assertFalse(text.has("chat_id"))
+        assertFalse(text.has("channel"))
+        assertEquals("health", JSONObject(HubOut.VoiceText("c", "x", "chat1", null, "health").encode()).getString("channel"))
         assertEquals("voice.hush", HubOut.VoiceHush.encode().let { JSONObject(it).getString("type") })
 
         val audio = Base64.getEncoder().encodeToString(byteArrayOf(9))

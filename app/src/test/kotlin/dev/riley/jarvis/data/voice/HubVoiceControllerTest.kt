@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -28,28 +29,40 @@ class HubVoiceControllerTest {
     private lateinit var client: HubClient
     private val mic = FakeMic()
     private val player = FakePlayer()
+    private val recognizer = FakeRecognizer()
     private var clock = 0L
 
-    private fun up() {
+    private fun up(ready: Boolean = true) {
         fake = FakeHub()
         client = HubClient(scope, fake.start(), backoffMs = listOf(40))
         client.start()
-        HubVoiceController(
+        // A model that is still downloading must not block the test thread, so that case works on its own thread.
+        val models = SpeechModels(
+            FakeFiles(recognizer, present = ready), MemoryStore(), scope,
+            if (ready) Dispatchers.Unconfined else Dispatchers.Default,
+        )
+        models.start()
+        speech = models
+        voice = HubVoiceController(
             hub = client,
             scope = scope,
             chatId = { null },
             mode = { ChatMode.Auto },
             mic = mic,
             player = player,
+            speech = models,
+            work = Dispatchers.Unconfined,
             now = { clock },
-        ).also { voice = it }
+        )
         await { client.auth.value is HubAuth.SignedOut }
         client.send(HubOut.Pin("4711"))
         fake.next()
         await { client.auth.value is HubAuth.SignedIn }
+        if (ready) await { speech.engine() != null }
     }
 
     private lateinit var voice: HubVoiceController
+    private lateinit var speech: SpeechModels
 
     @After fun tearDown() {
         if (this::client.isInitialized) client.stop()
@@ -63,15 +76,9 @@ class HubVoiceControllerTest {
         }
     }
 
-    @Test fun aTurnStreamsPacketsAndStopsAfterThreeSecondsOfSilence() {
-        up()
-        voice.onOrb()
-        val start = fake.next()
-        assertEquals("voice.start", start.getString("type"))
-        mic.packet(byteArrayOf(1, 2, 3))
-        await { fake.bytes.isNotEmpty() }
-        assertTrue(fake.bytes.poll().contentEquals(byteArrayOf(1, 2, 3)))
+    private fun speak(frames: Int = 5) = repeat(frames) { mic.loud() }
 
+    private fun endBySilence() {
         clock = 0
         mic.quiet()
         clock = 2_999
@@ -79,32 +86,78 @@ class HubVoiceControllerTest {
         assertEquals(VoicePhase.Listening, voice.state.value.phase)
         clock = 3_000
         mic.quiet()
-        val stop = fake.next()
-        assertEquals("voice.stop", stop.getString("type"))
-        assertEquals(start.getString("client_id"), stop.getString("client_id"))
-        await { voice.state.value.phase == VoicePhase.Thinking }
     }
 
-    @Test fun aDroppedSocketSendsTheClipAfterSignIn() {
+    @Test fun aTurnFeedsTheRecognizerAndSendsItsTextAfterThreeSecondsOfSilence() {
+        up()
+        recognizer.finalText = "what time is it in Canyon Texas"
+        voice.onOrb()
+        assertEquals(VoicePhase.Listening, voice.state.value.phase)
+        // The hub hears nothing until the words are ready: no audio, no voice.start.
+        speak(5)
+        assertEquals(5, recognizer.fed)
+        endBySilence()
+        val sent = fake.next()
+        assertEquals("voice.text", sent.getString("type"))
+        assertEquals("what time is it in Canyon Texas", sent.getString("text"))
+        assertEquals("auto", sent.getString("mode"))
+        await { voice.state.value.phase == VoicePhase.Thinking }
+        assertTrue(fake.bytes.isEmpty())
+    }
+
+    @Test fun partialWordsShowWhileHeSpeaks() {
         up()
         voice.onOrb()
-        val start = fake.next()
-        mic.packet(byteArrayOf(9, 9))
-        await { fake.bytes.isNotEmpty() }
+        recognizer.partial("what")
+        await { voice.state.value.partial == "what" }
+        recognizer.partial("what time")
+        await { voice.state.value.partial == "what time" }
+    }
+
+    @Test fun aTurnWithNoWordsSaysSoAndSendsNothing() {
+        up()
+        val heard = mutableListOf<String>()
+        scope.launch { voice.errors.collect { heard += it } }
+        recognizer.finalText = "  "
+        voice.onOrb()
+        speak(2)
+        endBySilence()
+        await { heard.singleOrNull() == "I didn't hear anything." }
+        await { voice.state.value.phase == VoicePhase.Idle }
+        assertTrue(fake.received.isEmpty())
+    }
+
+    @Test fun textWaitsForTheHubWhenTheSocketIsDownAtTheEndOfTheTurn() {
+        up()
+        recognizer.finalText = "remind me at five"
+        voice.onOrb()
+        speak(3)
         fake.drop()
         await { client.link.value is HubLink.Offline }
-        mic.packet(byteArrayOf(8, 8))
-        clock = 0
-        mic.quiet()
-        clock = 3_000
-        mic.quiet()
-        val clip = generateSequence { fake.received.poll(2, java.util.concurrent.TimeUnit.SECONDS) }
-            .first { it.getString("type") == "voice.clip" }
-        assertEquals(start.getString("client_id"), clip.getString("client_id"))
-        val packets = clip.getJSONArray("packets")
-        assertEquals(2, packets.length())
-        assertTrue(Base64.getDecoder().decode(packets.getString(0)).contentEquals(byteArrayOf(9, 9)))
-        assertTrue(Base64.getDecoder().decode(packets.getString(1)).contentEquals(byteArrayOf(8, 8)))
+        endBySilence()
+        val sent = generateSequence { fake.received.poll(3, java.util.concurrent.TimeUnit.SECONDS) }
+            .first { it.getString("type") == "voice.text" }
+        assertEquals("remind me at five", sent.getString("text"))
+    }
+
+    @Test fun aTapEndsTheTurnLikeSilenceDoes() {
+        up()
+        recognizer.finalText = "hello"
+        voice.onOrb()
+        speak(2)
+        voice.onOrb()
+        assertEquals("voice.text", fake.next().getString("type"))
+    }
+
+    @Test fun tappingBeforeTheModelIsReadyExplainsAndDoesNotListen() {
+        up(ready = false)
+        val heard = mutableListOf<String>()
+        scope.launch { voice.errors.collect { heard += it } }
+        voice.onOrb()
+        await { heard.isNotEmpty() }
+        assertTrue(heard.single().contains("Moonshine v2 Small"))
+        assertEquals(VoicePhase.Idle, voice.state.value.phase)
+        assertFalse(mic.started)
     }
 
     @Test fun sayPlaysInOrderAndATapWhileSpeakingHushesThenListens() {
@@ -118,27 +171,19 @@ class HubVoiceControllerTest {
         voice.onOrb()
         val hush = fake.next()
         assertEquals("voice.hush", hush.getString("type"))
-        val start = fake.next()
-        assertEquals("voice.start", start.getString("type"))
         assertEquals(VoicePhase.Listening, voice.state.value.phase)
+        assertTrue(mic.started)
     }
 
-    @Test fun partialsShowAndAnErrorUsesTheHubsWords() {
+    @Test fun aHubErrorUsesItsWordsAndStopsTheRecognizer() {
         up()
         val heard = mutableListOf<String>()
         scope.launch { voice.errors.collect { heard += it } }
         voice.onOrb()
-        val start = fake.next()
-        fake.send(JSONObject().put("type", "voice.partial").put("client_id", start.getString("client_id")).put("text", "what"))
-        await { voice.state.value.partial == "what" }
-        fake.send(JSONObject().put("type", "voice.partial").put("client_id", start.getString("client_id")).put("text", "what time"))
-        await { voice.state.value.partial == "what time" }
-        fake.send(
-            JSONObject().put("type", "voice.error").put("client_id", start.getString("client_id"))
-                .put("text", "I didn't hear anything.").put("reason", "empty"),
-        )
-        await { heard.singleOrNull() == "I didn't hear anything." }
+        fake.send(JSONObject().put("type", "voice.error").put("text", "The voice service is down.").put("reason", "stt_down"))
+        await { heard.singleOrNull() == "The voice service is down." }
         await { voice.state.value.phase == VoicePhase.Idle }
+        assertTrue(recognizer.cancelled)
     }
 
     private fun say(seq: Int, audio: ByteArray, last: Boolean) = JSONObject()
@@ -150,14 +195,14 @@ class HubVoiceControllerTest {
 
     private class FakeMic : MicCapture {
         var onPcm: ((ShortArray) -> Unit)? = null
-        var onPacket: ((ByteArray) -> Unit)? = null
-        override fun start(onPcm: (ShortArray) -> Unit, onPacket: (ByteArray) -> Unit) {
+        var started = false
+        override fun start(onPcm: (ShortArray) -> Unit) {
             this.onPcm = onPcm
-            this.onPacket = onPacket
+            started = true
         }
-        override fun stop() {}
-        fun packet(bytes: ByteArray) = onPacket?.invoke(bytes)
+        override fun stop() { started = false }
         fun quiet() = onPcm?.invoke(ShortArray(FRAME_SAMPLES))
+        fun loud() = onPcm?.invoke(ShortArray(FRAME_SAMPLES) { 3_000 })
     }
 
     private class FakePlayer : SayPlayer {
@@ -168,6 +213,34 @@ class HubVoiceControllerTest {
             done = onDone
         }
         override fun stop() { done = null }
-        fun finish() = done?.invoke()
+    }
+
+    private class FakeRecognizer : SpeechToText {
+        var finalText = ""
+        var fed = 0
+        var cancelled = false
+        private var onPartial: (String) -> Unit = {}
+        override fun begin(onPartial: (String) -> Unit) { this.onPartial = onPartial }
+        override fun feed(samples: ShortArray) { fed++ }
+        override fun finish() = finalText
+        override fun cancel() { cancelled = true }
+        override fun close() {}
+        fun partial(text: String) = onPartial(text)
+    }
+
+    private class FakeFiles(private val engine: SpeechToText, private val present: Boolean) : SpeechModelFiles {
+        // When not present, downloading never finishes, as on a phone that is still fetching.
+        override fun isPresent(model: SpeechModel) = present
+        override fun download(model: SpeechModel, onProgress: (Float) -> Unit) {
+            onProgress(0.4f)
+            Thread.sleep(60_000)
+        }
+        override fun load(model: SpeechModel) = engine
+    }
+
+    private class MemoryStore : SelectedSpeechModelStore {
+        var model = SpeechModel.Default
+        override fun load() = model
+        override fun save(model: SpeechModel) { this.model = model }
     }
 }

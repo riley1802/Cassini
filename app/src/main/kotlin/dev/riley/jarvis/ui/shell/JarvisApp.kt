@@ -50,6 +50,7 @@ import dev.riley.jarvis.ui.chat.ChatViewModel
 import dev.riley.jarvis.ui.components.JarvisSheet
 import dev.riley.jarvis.ui.make.MakeScreen
 import dev.riley.jarvis.ui.settings.SettingsActions
+import dev.riley.jarvis.ui.settings.SpeechPickerState
 import dev.riley.jarvis.ui.settings.SettingsSheetContent
 import dev.riley.jarvis.ui.settings.SettingsViewModel
 import dev.riley.jarvis.ui.schedule.AddScheduleContent
@@ -94,6 +95,8 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
     val voice by chatVm.voiceState.collectAsStateWithLifecycle()
     val settings by settingsVm.settings.collectAsStateWithLifecycle()
     val tasksBadge by tasksVm.needsAttention.collectAsStateWithLifecycle()
+    val speechSelected by graph.speech.selected.collectAsStateWithLifecycle()
+    val speechStatus by graph.speech.status.collectAsStateWithLifecycle()
 
     // Opened from a Schedule alert: straight to that tab, with nothing covering it.
     LaunchedEffect(openTab) {
@@ -215,7 +218,9 @@ fun JarvisApp(graph: AppGraph, hubStatus: HubStatus? = null, openTab: Tab? = nul
                     onShareLocation = settingsVm::setShareLocation,
                     onCycleSpeed = settingsVm::cycleSpeed,
                     onTool = settingsVm::setTool,
+                    onSpeechModel = graph.speech::select,
                 ),
+                speech = SpeechPickerState(speechSelected, speechStatus),
                 onDone = close,
             )
         }

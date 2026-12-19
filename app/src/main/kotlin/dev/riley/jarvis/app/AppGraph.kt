@@ -7,6 +7,7 @@ import dev.riley.jarvis.data.attachments.LocalAttachmentStore
 import dev.riley.jarvis.data.FakeChatRepository
 import dev.riley.jarvis.data.FakeScheduleRepository
 import dev.riley.jarvis.data.FakeSettingsRepository
+import dev.riley.jarvis.data.FakeSpeechModelFiles
 import dev.riley.jarvis.data.FakeTaskRepository
 import dev.riley.jarvis.data.FakeVoiceController
 import dev.riley.jarvis.data.FakeWorkspaceRepository
@@ -22,6 +23,9 @@ import dev.riley.jarvis.data.WorkspaceRepository
 import dev.riley.jarvis.data.hub.HubChatRepository
 import dev.riley.jarvis.data.hub.HubClient
 import dev.riley.jarvis.data.voice.AndroidMic
+import dev.riley.jarvis.data.voice.MoonshineFiles
+import dev.riley.jarvis.data.voice.PrefsSelectedSpeechModel
+import dev.riley.jarvis.data.voice.SpeechModels
 import dev.riley.jarvis.data.voice.AndroidSayPlayer
 import dev.riley.jarvis.data.voice.HubVoiceController
 import dev.riley.jarvis.data.hub.HubScheduleRepository
@@ -67,6 +71,12 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     val health: HealthRepository = if (sampleData) FakeHealthRepository() else HubHealthRepository(hub, appScope)
     val workspace: WorkspaceRepository = FakeWorkspaceRepository()
     val settings: SettingsRepository = FakeSettingsRepository()
+    /** Speech-to-text on the phone: the picked Moonshine model, downloaded when picked. */
+    val speech = SpeechModels(
+        files = if (sampleData) FakeSpeechModelFiles() else MoonshineFiles(context),
+        store = PrefsSelectedSpeechModel(context.applicationContext.getSharedPreferences("speech", Context.MODE_PRIVATE)),
+        scope = appScope,
+    )
     val voice: VoiceController = hubChat?.let { repo ->
         HubVoiceController(
             hub = hub,
@@ -75,6 +85,7 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
             mode = { repo.mode.value },
             mic = AndroidMic(),
             player = AndroidSayPlayer(context.applicationContext.cacheDir),
+            speech = speech,
             channel = repo::currentVoiceChannelWire,
         )
     } ?: FakeVoiceController(appScope)
@@ -90,6 +101,7 @@ class AppGraph(context: Context, sampleData: Boolean = false) {
     suspend fun syncHealthConnect(): Int = healthSyncer?.syncIfPermitted() ?: 0
 
     init {
+        speech.start()
         // Each time the Schedule changes, the alarms follow it: new items get theirs, deleted
         // ones lose theirs. Nothing changes until the hub's own list has arrived.
         alerts?.let { scheduler ->
