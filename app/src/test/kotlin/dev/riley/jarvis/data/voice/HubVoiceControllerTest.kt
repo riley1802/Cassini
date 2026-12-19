@@ -8,6 +8,7 @@ import dev.riley.jarvis.data.hub.HubClient
 import dev.riley.jarvis.data.hub.HubLink
 import dev.riley.jarvis.data.hub.HubOut
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -117,7 +118,8 @@ class HubVoiceControllerTest {
     @Test fun aTurnWithNoWordsSaysSoAndSendsNothing() {
         up()
         val heard = mutableListOf<String>()
-        scope.launch { voice.errors.collect { heard += it } }
+        // Subscribed before anything can be emitted: the errors flow keeps no history, so a late collector misses them.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { voice.errors.collect { heard += it } }
         recognizer.finalText = "  "
         voice.onOrb()
         speak(2)
@@ -152,7 +154,8 @@ class HubVoiceControllerTest {
     @Test fun tappingBeforeTheModelIsReadyExplainsAndDoesNotListen() {
         up(ready = false)
         val heard = mutableListOf<String>()
-        scope.launch { voice.errors.collect { heard += it } }
+        // Subscribed before anything can be emitted: the errors flow keeps no history, so a late collector misses them.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { voice.errors.collect { heard += it } }
         voice.onOrb()
         await { heard.isNotEmpty() }
         assertTrue(heard.single().contains("Moonshine v2 Small"))
@@ -178,7 +181,8 @@ class HubVoiceControllerTest {
     @Test fun aHubErrorUsesItsWordsAndStopsTheRecognizer() {
         up()
         val heard = mutableListOf<String>()
-        scope.launch { voice.errors.collect { heard += it } }
+        // Subscribed before anything can be emitted: the errors flow keeps no history, so a late collector misses them.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { voice.errors.collect { heard += it } }
         voice.onOrb()
         fake.send(JSONObject().put("type", "voice.error").put("text", "The voice service is down.").put("reason", "stt_down"))
         await { heard.singleOrNull() == "The voice service is down." }
