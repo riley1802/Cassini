@@ -37,6 +37,9 @@ and opens the card when tapped.
   Postgres. The watcher tries every minute, and makes the card once Minty is
   free. It survives hub restarts. After 12 h the hub gives up and posts one
   chat message saying it could not make the card.
+- Topic 4 (Dec 20, pick 1): if another model is loaded (Smart or Flint mode),
+  the request waits for it to unload on idle, like hourly cards. Nothing is
+  swapped out without him. Auto and Fast use the cards model, so no wait.
 - Topic 3 (Dec 20, pick 2): Undo on the chat reply. If the request is still
   waiting, Undo cancels it. If the card was already written, Undo archives it.
   Nothing is ever deleted.
@@ -63,8 +66,9 @@ and opens the card when tapped.
    `db.MIGRATIONS`: add `cards.origin` (`hourly` default, or `command`), move
    the `UNIQUE (day, slot_hour)` rule so it only covers hourly cards (on-command
    cards can be many per day), and add `card_requests` (topic, chat, status
-   `waiting`, `making`, `done`, `cancelled`, `gave_up`, card id, created and
-   updated times). `get_card_slot` must only look at hourly cards, or an
+   `waiting`, `making`, `done`, `cancelled`, `gave_up`, `empty` (nothing found
+   or the model's answer unusable; one chat message says so), card id, created
+   and updated times). `get_card_slot` must only look at hourly cards, or an
    on-command card would block an hourly slot. Check: `tests/test_cards.py`
    still passes and a new test writes two on-command cards on one day.
 2. **The `make_card` tool.** Takes `topic`. Saves a request, records one change
@@ -92,9 +96,10 @@ and opens the card when tapped.
 6. **Undo.** `register_undo("card.request", ...)`: cancel when `waiting`,
    archive when a card exists. A request that is mid-write when Undo arrives
    ends up cancelled and its card, if any, archived. Check: tests for all three.
-7. **App: open the card from chat.** The chat message with a card id shows an
-   "Open card" row with a TalkBack label; tapping opens the Cards tab on that
-   card. Check: JVM test for the parser, Compose UI test compiled, then a run on
+7. **App: open the card from chat.** The chat message with a card id (live
+   `chat.reply` and `chat.history`) shows an "Open card" row with a TalkBack
+   label; tapping opens the Cards tab on that card's full page, the same as a
+   card pop-up notification does (`cardsVm.openDeepById`). Check: JVM test for the parser, Compose UI test compiled, then a run on
    the emulator.
 
 ## Tests
@@ -114,7 +119,8 @@ and opens the card when tapped.
 
 ## Open questions (ask Riley, don't pick)
 
-None that block the build. Choices I made that Riley did not, for him to change
+None that block the build. Not tested on a device: a tap on "Open card" with a
+real card (the row is covered by a Compose test that compiles in CI). Choices I made that Riley did not, for him to change
 at "Looks right?": topic matching is by words in the title or text (not by the
 model); an on-command card's label is "On request" with the topic he asked for;
 asking again for a topic uses different articles because used sources are
