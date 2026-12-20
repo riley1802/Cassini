@@ -112,6 +112,12 @@ fun JarvisApp(
     val speechStatus by graph.speech.status.collectAsStateWithLifecycle()
     val speechAsking by graph.speech.asking.collectAsStateWithLifecycle()
 
+    // A tap on "Open card" under a card-is-ready message in chat: the Cards tab, on that card.
+    val openCardFromChat: (String) -> Unit = { id ->
+        tab = Tab.Cards
+        cardsVm.openDeepById(id)
+    }
+
     // Opened from a Schedule alert: straight to that tab, with nothing covering it.
     LaunchedEffect(openTab, openCard) {
         if (openTab != null) {
@@ -175,6 +181,7 @@ fun JarvisApp(
                             // Only a named channel gets a label; Everything is the default view.
                             channelName = graph.workspace.channels
                                 .firstOrNull { it.id == channel && it.id != Channel.EVERYTHING_ID }?.name,
+                            onOpenCard = openCardFromChat,
                         ) {
                             overlay = Overlay.AddToChat
                         }
@@ -186,6 +193,7 @@ fun JarvisApp(
                             healthChatVm = healthChatVm,
                             requiredHealthPermissions = graph.healthConnect?.requiredPermissions.orEmpty(),
                             onAddToChat = { overlay = Overlay.AddToChat },
+                            onOpenCard = openCardFromChat,
                             onLogMed = {
                                 healthVm.onMedSheetOpened()
                                 overlay = Overlay.LogMed
@@ -253,6 +261,7 @@ private fun ChatTab(
     vm: ChatViewModel,
     channelName: String?,
     aboveChips: (@Composable (Dp) -> Unit)? = null,
+    onOpenCard: (String) -> Unit = {},
     onAdd: () -> Unit,
 ) {
     val messages by vm.messages.collectAsStateWithLifecycle()
@@ -310,6 +319,7 @@ private fun ChatTab(
         onLoadOlder = vm::loadOlder,
         aboveChips = aboveChips,
         onUndoChange = vm::undoChange,
+        onOpenCard = onOpenCard,
     )
 }
 
@@ -373,6 +383,7 @@ private fun HealthTab(
     healthChatVm: ChatViewModel,
     requiredHealthPermissions: Set<String>,
     onAddToChat: () -> Unit,
+    onOpenCard: (String) -> Unit,
     onLogMed: () -> Unit,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -394,6 +405,7 @@ private fun HealthTab(
             ChatTab(
                 healthChatVm,
                 channelName = null,
+                onOpenCard = onOpenCard,
                 onAdd = onAddToChat,
                 aboveChips = { room ->
                     HealthLogButtons(

@@ -25,6 +25,8 @@ data class ChatMessage(
     val sourceDates: List<String> = emptyList(),
     /** Changes Cassini made while answering this reply, each shown with an Undo button. */
     val changes: List<ToolChange> = emptyList(),
+    /** A card this message points at (the "ready" message for a card asked for in chat); shows an Open card row. */
+    val cardId: String? = null,
 )
 
 /** One change Cassini made while answering ("Added task: Buy milk"), undoable from chat. */

@@ -140,11 +140,19 @@ sealed interface HubIn {
         val dates: List<String> = emptyList(),
         val changes: List<HubToolChange> = emptyList(),
         val channel: String = "everything",
+        /** The card this message points at, if any (a card asked for in chat is ready). */
+        val cardId: String? = null,
     ) : HubIn
     data class ToolUndone(val id: String, val kind: String? = null, val summary: String? = null) : HubIn
     data class ChatError(val text: String, val clientId: String?, val messageId: String?, val channel: String = "everything") : HubIn
     /** One stored message from a [ChatHistory] page. [author] is the hub's: riley, flint, phone-fast... */
-    data class HistoryItem(val id: String, val chatId: String, val author: String, val text: String)
+    data class HistoryItem(
+        val id: String,
+        val chatId: String,
+        val author: String,
+        val text: String,
+        val cardId: String? = null,
+    )
     /** A page of older messages, oldest first; [next] goes back as the next request's `before`, null when none are older. */
     data class ChatHistory(val messages: List<HistoryItem>, val next: String?, val channel: String = "everything") : HubIn
     data class FlintState(val state: String) : HubIn
@@ -268,11 +276,15 @@ sealed interface HubIn {
                     dates = o.optJSONArray("dates").strings(),
                     changes = o.optJSONArray("changes").objects().mapNotNull(::toolChange),
                     channel = o.str("channel") ?: "everything",
+                    cardId = o.str("card_id"),
                 )
                 "tool.undone" -> ToolUndone(o.optString("id"), o.str("kind"), o.str("summary"))
                 "chat.history" -> ChatHistory(
                     messages = o.optJSONArray("messages").objects().map {
-                        HistoryItem(it.optString("id"), it.optString("chat_id"), it.optString("author"), it.optString("text"))
+                        HistoryItem(
+                            it.optString("id"), it.optString("chat_id"), it.optString("author"),
+                            it.optString("text"), it.str("card_id"),
+                        )
                     },
                     next = o.str("next"),
                     channel = o.str("channel") ?: "everything",

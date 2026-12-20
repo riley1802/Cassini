@@ -201,7 +201,7 @@ class HubChatRepository(
                 h.done = frame.next == null
                 val older = frame.messages.filter { shownIds.add(it.id) }.map {
                     val author = if (it.author == "riley") Author.User else Author.Jarvis
-                    ChatMessage(ids.incrementAndGet(), frameChannel, author, it.text)
+                    ChatMessage(ids.incrementAndGet(), frameChannel, author, it.text, cardId = it.cardId)
                 }
                 if (older.isNotEmpty()) state.update { older + it }
                 _loadingOlder.value = false
@@ -284,6 +284,7 @@ class HubChatRepository(
                             steps = closeSteps(it.steps, now()),
                             sourceDates = frame.dates,
                             changes = mappedChanges,
+                            cardId = frame.cardId,
                         )
                     }
                 } else if (isNew) {
@@ -295,6 +296,7 @@ class HubChatRepository(
                             text = frame.text,
                             sourceDates = frame.dates,
                             changes = mappedChanges,
+                            cardId = frame.cardId,
                         ),
                     )
                 }

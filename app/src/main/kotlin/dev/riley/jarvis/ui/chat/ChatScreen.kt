@@ -104,6 +104,7 @@ fun ChatScreen(
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
     onUndoChange: (String) -> Unit = {},
+    onOpenCard: (String) -> Unit = {},
     aboveChips: (@Composable (room: Dp) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
@@ -157,7 +158,7 @@ fun ChatScreen(
                     }
                 }
                 items(messages, key = { it.id }) { message ->
-                    Bubble(message, onUndoChange, Modifier.animateItem())
+                    Bubble(message, onUndoChange, onOpenCard, Modifier.animateItem())
                 }
             }
             Column(
@@ -221,7 +222,12 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Bubble(message: ChatMessage, onUndoChange: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun Bubble(
+    message: ChatMessage,
+    onUndoChange: (String) -> Unit,
+    onOpenCard: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val c = JarvisTheme.colors
     val mine = message.author == Author.User
     Box(modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -259,6 +265,9 @@ private fun Bubble(message: ChatMessage, onUndoChange: (String) -> Unit, modifie
             if (mine) Text(message.text, style = JarvisTheme.type.body, color = textColor, modifier = textModifier)
             else MarkdownText(message.text, color = textColor, modifier = textModifier)
         }
+        if (!mine && !message.pending && message.cardId != null) {
+            OpenCardRow(message.cardId, onOpenCard, Modifier.padding(top = 6.dp))
+        }
         if (!mine && !message.pending && message.changes.isNotEmpty()) {
             ToolChangesList(message.changes, onUndoChange, Modifier.padding(top = 6.dp))
         }
@@ -274,6 +283,23 @@ private fun Bubble(message: ChatMessage, onUndoChange: (String) -> Unit, modifie
             }
         }
         }
+    }
+}
+
+/** Under a "your card is ready" message: one tap opens that card. */
+@Composable
+private fun OpenCardRow(cardId: String, onOpenCard: (String) -> Unit, modifier: Modifier = Modifier) {
+    val c = JarvisTheme.colors
+    Box(
+        modifier
+            .clip(JarvisShapes.chip)
+            .background(metal(c.steelTop, c.steelBottom))
+            .border(1.dp, c.outlineStrong, JarvisShapes.chip)
+            .pressable(onClick = { onOpenCard(cardId) }, onClickLabel = "Open card")
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("openCard:$cardId"),
+    ) {
+        Text("Open card", style = JarvisTheme.type.caption, color = c.accent)
     }
 }
 
