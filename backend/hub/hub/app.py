@@ -116,6 +116,9 @@ class Settings:
         self.freshrss_password_file = env.get("JARVIS_FRESHRSS_PASSWORD_FILE") or None
         self.cards_model = env.get("JARVIS_CARDS_MODEL") or self.mode_models.get("auto") or self.mode_models.get("fast")
         self.cards_watch_every = float(env.get("JARVIS_CARDS_WATCH_EVERY", "60"))
+        # Hours a card asked for in chat may wait (a game on Minty, another model loaded)
+        # before the hub gives up and says so. Riley, Dec 20 2026: 12.
+        self.card_request_expiry_hours = float(env.get("JARVIS_CARD_REQUEST_EXPIRY_HOURS", "12"))
 
 
 class Conn:
@@ -393,10 +396,15 @@ class Hub:
         rows = await self.store.messages_before(before, limit, channel=channel)
         more = len(rows) > limit
         rows = rows[:limit]
-        out = [{
-            "id": str(r["id"]), "chat_id": str(r["chat_id"]), "author": r["author"],
-            "text": r["text"], "at": r["created_at"].isoformat(),
-        } for r in reversed(rows)]
+        out = []
+        for r in reversed(rows):
+            entry = {
+                "id": str(r["id"]), "chat_id": str(r["chat_id"]), "author": r["author"],
+                "text": r["text"], "at": r["created_at"].isoformat(),
+            }
+            if r["card_id"] is not None:
+                entry["card_id"] = str(r["card_id"])
+            out.append(entry)
         nxt = f"{rows[-1]['created_at'].isoformat()}|{rows[-1]['id']}" if more else None
         reply = {"type": "chat.history", "channel": channel, "messages": out, "next": nxt}
         if isinstance(msg.get("id"), str):

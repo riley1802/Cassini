@@ -17,6 +17,7 @@ between two agents.
 | 6 | `06-vision-and-documents.md` | Pictures to Qwen4/Qwen3.6; MiniCPM-OCR document flow saved into the knowledge base |
 | 7 | `07-email.md` | Local copy of all mail, search, triage notifications, attachments, drafts on request |
 | 8 | `08-health-tab.md` | Health tab: day plan, health log, check-ins, health profile; replaces Sessions |
+| 9 | `09-card-on-command.md` | "Make me a card about X" in chat: card from his feeds, else web snippets, saved to Cards |
 
 Every job file has the same parts: Goal, Decided (Riley's words, dated),
 Where the code is, Steps (each with why and how to check it), Tests, Not in

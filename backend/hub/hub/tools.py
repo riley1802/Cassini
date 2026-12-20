@@ -164,7 +164,7 @@ schemas = REGISTRY.schemas
 run = REGISTRY.run
 undo = REGISTRY.undo
 
-from . import tools_feeds, tools_files, tools_health, tools_history, tools_memory, tools_problems, tools_time, tools_web, tools_work  # noqa: E402
+from . import tools_cards, tools_feeds, tools_files, tools_health, tools_history, tools_memory, tools_problems, tools_time, tools_web, tools_work  # noqa: E402
 
 register(tools_history.SEARCH_HISTORY)
 register(tools_time.CURRENT_TIME)
@@ -192,6 +192,7 @@ register(tools_feeds.READ_FEED)
 register(tools_feeds.ADD_FEED)
 register(tools_feeds.EDIT_FEED)
 register(tools_feeds.REMOVE_FEED)
+register(tools_cards.MAKE_CARD)
 register_undo("task.add", tools_work.undo_task_add)
 register_undo("task.update", tools_work.undo_task_restore)
 register_undo("task.finish", tools_work.undo_task_restore)
@@ -206,3 +207,4 @@ register_undo("health.plan.update", tools_health.undo_health_plan)
 register_undo("feed.add", tools_feeds.undo_feed_add)
 register_undo("feed.remove", tools_feeds.undo_feed_remove)
 register_undo("feed.edit", tools_feeds.undo_feed_edit)
+register_undo("card.request", tools_cards.undo_card_request)

@@ -384,6 +384,30 @@ MIGRATIONS = [
         popped_at  timestamptz NOT NULL DEFAULT now()
     );
     """,
+    # 15: cards on command (job 9, Riley's picks Dec 19 and 20 2026). A card is
+    # `hourly` (one per day and hour, as before) or `command` (asked for in chat,
+    # as many as he likes). A request waits in card_requests until Minty is free.
+    # A chat message may point at a card (the "ready" message).
+    """
+    ALTER TABLE cards
+        ADD COLUMN origin text NOT NULL DEFAULT 'hourly' CHECK (origin IN ('hourly', 'command'));
+    ALTER TABLE cards DROP CONSTRAINT cards_day_slot_hour_key;
+    CREATE UNIQUE INDEX cards_hourly_slot ON cards (day, slot_hour) WHERE origin = 'hourly';
+    CREATE TABLE card_requests (
+        id          uuid PRIMARY KEY,
+        topic       text NOT NULL,
+        chat_id     uuid REFERENCES chats (id) ON DELETE SET NULL,
+        message_id  uuid,
+        status      text NOT NULL CHECK (status IN
+                        ('waiting', 'making', 'done', 'cancelled', 'gave_up', 'empty')),
+        card_id     uuid REFERENCES cards (id),
+        note        text,
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        updated_at  timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX card_requests_open ON card_requests (created_at) WHERE status IN ('waiting', 'making');
+    ALTER TABLE messages ADD COLUMN card_id uuid REFERENCES cards (id);
+    """,
 ]
 
 TASK_STATUSES = ("todo", "needs_input", "ready_for_review", "working", "waiting", "done")
@@ -477,12 +501,12 @@ class Store:
 
     async def add_message(self, chat_id, author, text, *, client_id=None, reply_to=None,
                           route=None, route_model=None, route_by=None, router=None,
-                          message_id=None):
+                          message_id=None, card_id=None):
         mid = uuid.UUID(str(message_id)) if message_id else uuid.uuid4()
         await self.pool.execute(
             "INSERT INTO messages (id, chat_id, channel_id, author, reply_to, client_id, text,"
-            " route, route_model, route_by, router)"
-            " SELECT $1, id, channel_id, $3, $4, $5, $6, $7, $8, $9, $10 FROM chats WHERE id = $2",
+            " route, route_model, route_by, router, card_id)"
+            " SELECT $1, id, channel_id, $3, $4, $5, $6, $7, $8, $9, $10, $11 FROM chats WHERE id = $2",
             mid,
             chat_id,
             author,
@@ -493,6 +517,7 @@ class Store:
             route_model,
             route_by,
             router,
+            _uuid(card_id) if card_id is not None else None,
         )
         await self.pool.execute("UPDATE chats SET updated_at = now() WHERE id = $1", chat_id)
         return mid
@@ -527,13 +552,13 @@ class Store:
         One extra row is read, so the caller can tell whether there is more."""
         if before is None:
             return await self.pool.fetch(
-                "SELECT id, chat_id, author, text, created_at FROM messages"
+                "SELECT id, chat_id, author, text, created_at, card_id FROM messages"
                 " WHERE channel_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
                 channel, limit + 1,
             )
         at, mid = before
         return await self.pool.fetch(
-            "SELECT id, chat_id, author, text, created_at FROM messages"
+            "SELECT id, chat_id, author, text, created_at, card_id FROM messages"
             " WHERE channel_id = $1 AND (created_at, id) < ($2, $3)"
             " ORDER BY created_at DESC, id DESC LIMIT $4",
             channel, at, mid, limit + 1,
@@ -1139,6 +1164,9 @@ class Store:
             channel, start, end,
         )
 
+    async def chat_channel(self, chat_id):
+        return await self.pool.fetchval("SELECT channel_id FROM chats WHERE id = $1", _uuid(chat_id))
+
     async def latest_chat_id(self, channel="everything"):
         return await self.pool.fetchval(
             "SELECT id FROM chats WHERE channel_id = $1 ORDER BY updated_at DESC, created_at DESC LIMIT 1",
@@ -1566,18 +1594,18 @@ class Store:
 
     _CARD_COLS = (
         "id, day, slot_hour, slot_label, topic, status, title, summary, source_items,"
-        " deep_page, deep_page_at, notable, score, popped_at, created_at, archived_at"
+        " deep_page, deep_page_at, notable, score, popped_at, created_at, archived_at, origin"
     )
 
     async def add_card(self, *, day, slot_hour, slot_label, topic, title, summary,
-                       source_items, notable=False, score=None):
+                       source_items, notable=False, score=None, origin="hourly"):
         return await self.pool.fetchrow(
             f"INSERT INTO cards (id, day, slot_hour, slot_label, topic, status, title,"
-            f" summary, source_items, notable, score)"
-            f" VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, $10)"
+            f" summary, source_items, notable, score, origin)"
+            f" VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, $10, $11)"
             f" RETURNING {self._CARD_COLS}",
             uuid.uuid4(), day, slot_hour, slot_label, topic, title, summary,
-            source_items, notable, score,
+            source_items, notable, score, origin,
         )
 
     async def claim_card_popup(self, day, card_id, popped_at):
@@ -1609,7 +1637,8 @@ class Store:
 
     async def get_card_slot(self, day, slot_hour):
         return await self.pool.fetchrow(
-            f"SELECT {self._CARD_COLS} FROM cards WHERE day = $1 AND slot_hour = $2",
+            f"SELECT {self._CARD_COLS} FROM cards WHERE day = $1 AND slot_hour = $2"
+            " AND origin = 'hourly'",
             day, slot_hour,
         )
 
@@ -1646,6 +1675,58 @@ class Store:
             f"UPDATE cards SET deep_page = $2, deep_page_at = now()"
             f" WHERE id = $1 RETURNING {self._CARD_COLS}",
             _uuid(card_id), markdown,
+        )
+
+    # ------------------------------------------------------------ card requests
+
+    _REQUEST_COLS = "id, topic, chat_id, message_id, status, card_id, note, created_at, updated_at"
+
+    async def add_card_request(self, topic, chat_id=None, message_id=None):
+        return await self.pool.fetchrow(
+            "INSERT INTO card_requests (id, topic, chat_id, message_id, status)"
+            f" VALUES ($1, $2, $3, $4, 'waiting') RETURNING {self._REQUEST_COLS}",
+            uuid.uuid4(), topic,
+            _uuid(chat_id) if chat_id is not None else None,
+            _uuid(message_id) if message_id is not None else None,
+        )
+
+    async def get_card_request(self, request_id):
+        return await self.pool.fetchrow(
+            f"SELECT {self._REQUEST_COLS} FROM card_requests WHERE id = $1", _uuid(request_id),
+        )
+
+    async def open_card_requests(self):
+        """Requests still waiting or being written, oldest first."""
+        return await self.pool.fetch(
+            f"SELECT {self._REQUEST_COLS} FROM card_requests"
+            " WHERE status IN ('waiting', 'making') ORDER BY created_at, id"
+        )
+
+    async def claim_card_request(self, request_id):
+        """waiting -> making. None if someone else (Undo) got there first."""
+        return await self.pool.fetchrow(
+            "UPDATE card_requests SET status = 'making', updated_at = now()"
+            f" WHERE id = $1 AND status = 'waiting' RETURNING {self._REQUEST_COLS}",
+            _uuid(request_id),
+        )
+
+    async def release_card_request(self, request_id):
+        """making -> waiting, when the card could not be written yet."""
+        return await self.pool.fetchrow(
+            "UPDATE card_requests SET status = 'waiting', updated_at = now()"
+            f" WHERE id = $1 AND status = 'making' RETURNING {self._REQUEST_COLS}",
+            _uuid(request_id),
+        )
+
+    async def finish_card_request(self, request_id, status, *, card_id=None, note=None,
+                                  only_from=("waiting", "making")):
+        """Ends a request. None if it was no longer in one of `only_from` (for example Undo
+        cancelled it while the card was being written)."""
+        return await self.pool.fetchrow(
+            "UPDATE card_requests SET status = $2, card_id = $3, note = $4, updated_at = now()"
+            f" WHERE id = $1 AND status = ANY($5::text[]) RETURNING {self._REQUEST_COLS}",
+            _uuid(request_id), status,
+            _uuid(card_id) if card_id is not None else None, note, list(only_from),
         )
 
     async def card_source_urls_since(self, since):
@@ -1762,6 +1843,7 @@ def card_json(r):
         "deep_page": r["deep_page"],
         "notable": bool(r["notable"]),
         "score": r["score"],
+        "origin": r["origin"],
         "created_at": _iso(r["created_at"]),
         "archived_at": _iso(r["archived_at"]) if r["archived_at"] is not None else None,
     }
