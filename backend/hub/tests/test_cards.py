@@ -83,7 +83,7 @@ async def test_migration_13_on_empty_db_and_from_step_12(dsn):
     steps = await con.fetchval("SELECT max(step) FROM schema_steps")
     tables = await con.fetchval("SELECT to_regclass('cards')")
     await con.close()
-    assert steps == 14
+    assert steps == 15
     assert tables == "cards"
 
     name = dsn.split("/")[-1].split("?")[0]
@@ -91,6 +91,8 @@ async def test_migration_13_on_empty_db_and_from_step_12(dsn):
     # apply steps by hand on a second empty database via the same dsn fixture
     # after dropping to simulate step 12 only.
     con = await asyncpg.connect(dsn)
+    await con.execute("DROP TABLE card_requests")
+    await con.execute("ALTER TABLE messages DROP COLUMN card_id")
     await con.execute("DROP TABLE card_popups")
     await con.execute("DROP TABLE cards")
     await con.execute("DELETE FROM schema_steps WHERE step >= 13")
@@ -99,7 +101,7 @@ async def test_migration_13_on_empty_db_and_from_step_12(dsn):
     popups = await con.fetchval("SELECT to_regclass('card_popups')")
     steps = await con.fetchval("SELECT max(step) FROM schema_steps")
     await con.close()
-    assert tables == "cards" and popups == "card_popups" and steps == 14
+    assert tables == "cards" and popups == "card_popups" and steps == 15
 
 
 async def _ready_stack(dsn, fake):

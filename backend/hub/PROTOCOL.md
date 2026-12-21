@@ -129,12 +129,12 @@ connection) is safe: the hub answers the same `chat.ack` with
 
 | type | fields | meaning |
 |---|---|---|
-| `chat.history` | `channel` (`"everything"` / `"health"`), `messages` (oldest first: `id`, `chat_id`, `author`, `text`, `at`), `next` (pass it as `before` for the page before; null when there is nothing older), `id` when the request had one | one page of that channel's stored messages |
+| `chat.history` | `channel` (`"everything"` / `"health"`), `messages` (oldest first: `id`, `chat_id`, `author`, `text`, `at`, and `card_id` on a message that points at a card), `next` (pass it as `before` for the page before; null when there is nothing older), `id` when the request had one | one page of that channel's stored messages |
 | `chat.ack` | `client_id`, `chat_id`, `channel`, `message_id`, `route` (`phone`/`flint`), `model` (`fast`/`smart` for the phone; for `flint`, the model on Minty, e.g. `qwen3.6-35b-a3b-ud-q3_k_m`, or null), `route_by` (`router`/`riley`) | stored, and where it goes. `route: phone` means: answer it on the phone with `model`, then send `phone.reply` |
 | `chat.message` | as `chat.ack` plus `text` | another device sent a message |
 | `flint.stage` | `message_id`, `channel`, `stage`, (`position` when queued), `model` (when the mode names one) | see below |
 | `chat.delta` | `message_id`, `channel`, `text` | the next piece of Flint's answer |
-| `chat.reply` | `chat_id`, `channel`, `reply_to` (null for hub-initiated messages such as the morning dreaming summary), `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`/`dreaming`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any), optional `changes` (list of `{id, kind, summary, undone}` for tool mutations made while answering or dreaming) | a finished answer or hub-initiated summary, to every connected device |
+| `chat.reply` | `chat_id`, `channel`, `reply_to` (null for hub-initiated messages such as the morning dreaming summary), `message_id`, `author` (`flint`/`phone-fast`/`phone-smart`/`dreaming`), `text`, `model` (the model on Minty that wrote it, when the mode names one), optional `dates` (`YYYY-MM-DD` dates of old hits used to answer, when the search tool found any), optional `changes` (list of `{id, kind, summary, undone}` for tool mutations made while answering or dreaming), optional `card_id` (the message points at a card: the "ready" message for a card asked for in chat; the app shows an Open card row) | a finished answer or hub-initiated summary, to every connected device |
 | `tool.undone` | `id`, `kind`, `summary` | a change from `chat.reply`'s `changes` was undone, to every connected device |
 | `chat.mode` | `chat_id`, `mode` | a chat's switch changed |
 | `flint.state` | `state` | Flint's state changed |
@@ -231,7 +231,7 @@ A card:
 {"id": "uuid", "day": "2026-12-19", "slot_hour": 15, "slot_label": "3 PM",
  "topic": "homelab", "status": "active", "title": "...", "summary": "...",
  "source_items": [{"title": "...", "url": "https://...", "feed": "...", "published": "..."}],
- "deep_page": null, "notable": false, "score": 7,
+ "deep_page": null, "notable": false, "score": 7, "origin": "hourly",
  "created_at": "2026-12-19T21:00:00+00:00", "archived_at": null}
 ```
 
@@ -241,6 +241,35 @@ deletes. `score` is 1 to 10 from the same model call that wrote the card.
 A card pops up (`cards.popup`) only if `score` is 9 or 10, and at most once
 per America/Chicago calendar day. The hub stores that day's pop-up so a
 restart cannot send a second one.
+
+`origin` is `hourly` (one per day and hour) or `command` (asked for in chat; any
+number per day). A `command` card has `slot_label` "On request", `topic` is what
+Riley asked for, its `score` never pops up and never uses the day's pop-up, and
+its `slot_hour` is just the local hour it was written.
+
+### Cards on command
+
+"Make me a card about Rust" in chat runs the `make_card` tool, which saves a
+request and returns at once (no model call inside the chat turn; Minty runs one
+model job at a time). The reply carries one change (`kind` `card.request`) with
+Undo. The cards watcher then works on waiting requests, oldest first, on its
+usual tick:
+
+1. If a game is running on Minty, or another model is loaded, nothing is
+   called; the request stays `waiting`.
+2. His unread FreshRSS items from the last 48 h (not used in any card in the last
+   7 days) whose title or text contain every word of the topic. If there are
+   none, a web search; each result's snippet is the only text (no page is read),
+   and the card's source `feed` says "Web search (snippets only)".
+3. The same writer as hourly cards picks and writes the card. The hub sends
+   `cards.new`, then a `chat.reply` (`author` `flint`, `reply_to` null) with
+   `card_id` set: "Your card about Rust is ready: ...".
+4. Nothing found, or the model's answer unusable: one `chat.reply` says why and
+   the request ends (`empty`). After `JARVIS_CARD_REQUEST_EXPIRY_HOURS` (12) of
+   waiting, one `chat.reply` says the hub stopped trying (`gave_up`).
+
+Undo (`tool.undo`) cancels a request that has not produced a card, or archives
+the card (`cards.changed`) if it was already written. Nothing is deleted.
 
 `freshrss` on `cards` is `not_set_up` when `JARVIS_FRESHRSS_PASSWORD_FILE` is
 unset; the hub then writes no cards.

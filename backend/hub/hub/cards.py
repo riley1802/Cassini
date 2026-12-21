@@ -1,8 +1,12 @@
-"""Hourly Cards from FreshRSS, written by the prose model (Qwen3.6).
+"""Cards from FreshRSS, written by the prose model (Qwen3.6).
 
 Riley's schedule (Dec 19 2026): one card every hour from 10 AM to midnight,
 America/Chicago. Change SCHEDULE to change the day. Midnight (hour 0) belongs
 to the day that started at 10 AM.
+
+Cards on command (job 9): "make me a card about Rust" in chat saves a request.
+The watcher writes it once Minty is free: his feeds first, web search snippets
+if the feeds have nothing on the topic. See process_requests below.
 """
 
 from __future__ import annotations
@@ -59,6 +63,14 @@ CANDIDATE_LIMIT = 12
 ITEM_CHARS = 800
 TITLE_MAX = 70
 GAMING_DEEP = "Cassini will write this when you're done gaming"
+
+COMMAND_LABEL = "On request"
+WEB_FEED_LABEL = "Web search (snippets only)"
+FEED_SCAN_LIMIT = 200
+WEB_RESULT_LIMIT = 8
+TOPIC_STOPWORDS = frozenset(
+    "a an and about for from in is it of on or the to with".split()
+)
 
 
 def slot_for(local_now):
@@ -126,6 +138,7 @@ class CardWatcher:
             card = await self._make_slot(day, hour, spec, now_utc, local_now)
             if card is not None:
                 made.append(card)
+        made.extend(await process_requests(self.hub, now_utc, local_now))
         return made
 
     async def _make_slot(self, day, hour, spec, now_utc, local_now):
@@ -213,6 +226,20 @@ async def minty_block_reason(hub):
     return None
 
 
+def fresh_candidates(items, used, since):
+    """The candidate rules for every card: a link, not used in a card in the last
+    7 days, and published inside the lookback."""
+    out = []
+    for item in items:
+        url = item.get("url") or ""
+        if not url or url in used:
+            continue
+        if item.get("published") and item["published"] < since:
+            continue
+        out.append(item)
+    return out
+
+
 async def write_card(hub, day, hour, spec, now_utc):
     store = hub.store
     client = hub.freshrss
@@ -228,18 +255,19 @@ async def write_card(hub, day, hour, spec, now_utc):
     since = int((now_utc - LOOKBACK).timestamp())
     items = await client.items(category=category, unread_only=True, since=since, limit=CANDIDATE_LIMIT)
     used = await store.card_source_urls_since(now_utc - USED_FOR)
-    candidates = []
-    for item in items:
-        url = item.get("url") or ""
-        if not url or url in used:
-            continue
-        if item.get("published") and item["published"] < since:
-            continue
-        candidates.append(item)
+    candidates = fresh_candidates(items, used, since)
     if not candidates:
         logger.info("Cards slot %s %s skipped: no unread items in the last 48 h", day, hour)
         return None
 
+    return await finish_card(hub, day, hour, spec, candidates, now_utc, popup=True)
+
+
+async def finish_card(hub, day, hour, spec, candidates, now_utc, *, origin="hourly", popup=True):
+    """Ask the model to pick and write, then store the card. The one card writer, for
+    hourly slots and for cards on command. Raises _Retryable when Minty can't take a
+    model call now (a game is running, another model is loaded, the model failed)."""
+    store = hub.store
     block = await minty_block_reason(hub)
     if block:
         if block == "game running on Minty":
@@ -270,11 +298,13 @@ async def write_card(hub, day, hour, spec, now_utc):
         source_items=[source],
         notable=parsed["notable"],
         score=parsed["score"],
+        origin=origin,
     )
-    await maybe_popup(hub, row, now_utc)
+    if popup:
+        await maybe_popup(hub, row, now_utc)
     try:
         if pick.get("id"):
-            await client.mark_read([pick["id"]])
+            await hub.freshrss.mark_read([pick["id"]])
     except FreshRSSError as e:
         logger.info("Cards slot %s %s: marked card stored but FreshRSS mark-read failed: %s", day, hour, e)
     return row
@@ -478,6 +508,174 @@ async def deep_page(hub, card_id):
 
 class _DeepError(Exception):
     pass
+
+
+# ---------------------------------------------------------------- cards on command
+
+
+def topic_words(topic):
+    """The words a feed item must contain to count as being about the topic."""
+    words = re.findall(r"\w[\w+#]*", (topic or "").lower())
+    return [w for w in words if w not in TOPIC_STOPWORDS]
+
+
+def item_matches_topic(item, words):
+    if not words:
+        return False
+    hay = " ".join(str(item.get(k) or "") for k in ("title", "text", "feed")).lower()
+    return all(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", hay) for w in words)
+
+
+async def _web_candidates(hub, topic, used):
+    """Search results as card candidates. No page is read (the hub has no Crawl4AI key):
+    the text of each candidate is the search snippet and nothing more."""
+    ctx = ToolContext(hub=hub, store=hub.store, actor="hub")
+    try:
+        raw = await tools.run("web_search", {"query": topic, "limit": WEB_RESULT_LIMIT, "read_top": 0}, ctx)
+        result = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception as e:  # noqa: BLE001
+        logger.info("Card request web search failed: %s", e)
+        return []
+    if not isinstance(result, dict) or result.get("error"):
+        logger.info("Card request web search gave no results: %s", (result or {}).get("error"))
+        return []
+    out = []
+    for r in result.get("results") or []:
+        url = r.get("url") or ""
+        snippet = (r.get("snippet") or "").strip()
+        if not url or not snippet or url in used:
+            continue
+        out.append({
+            "id": "",
+            "title": r.get("title") or url,
+            "url": url,
+            "feed": WEB_FEED_LABEL,
+            "published": None,
+            "text": snippet,
+        })
+    return out
+
+
+async def _write_requested_card(hub, req, now_utc, local_now):
+    """(card row, None) or (None, why not). Raises _Retryable while Minty can't take it."""
+    store = hub.store
+    block = await minty_block_reason(hub)
+    if block:
+        if block == "game running on Minty":
+            logger.info("skipped: game running on Minty")
+        raise _Retryable(block)
+
+    topic = req["topic"]
+    since = int((now_utc - LOOKBACK).timestamp())
+    used = await store.card_source_urls_since(now_utc - USED_FOR)
+    candidates = []
+    client = getattr(hub, "freshrss", None)
+    if client is not None and client.configured():
+        words = topic_words(topic)
+        try:
+            items = await client.items(category=None, unread_only=True, since=since, limit=FEED_SCAN_LIMIT)
+        except FreshRSSError as e:
+            logger.info("Card request %s: feeds not readable (%s); trying the web", topic, e)
+            items = []
+        matches = [i for i in fresh_candidates(items, used, since) if item_matches_topic(i, words)]
+        candidates = matches[:CANDIDATE_LIMIT]
+    if not candidates:
+        candidates = await _web_candidates(hub, topic, used)
+    if not candidates:
+        return None, "nothing came up in your feeds or in a web search"
+
+    spec = {"label": COMMAND_LABEL, "topic": topic, "category": None}
+    row = await finish_card(
+        hub, local_now.date(), local_now.hour, spec, candidates, now_utc,
+        origin="command", popup=False,
+    )
+    if row is None:
+        return None, "the model's answer wasn't usable, twice"
+    return row, None
+
+
+async def _say(hub, req, text, card_id=None):
+    """A message from Cassini in the chat the request came from."""
+    store = hub.store
+    chat_id = req["chat_id"] or await store.latest_chat_id()
+    if chat_id is None:
+        chat_id, _ = await store.ensure_chat(mode="auto")
+    channel = await store.chat_channel(chat_id) or "everything"
+    mid = await store.add_message(chat_id, "flint", text, reply_to=None, card_id=card_id)
+    event = {
+        "type": "chat.reply",
+        "chat_id": str(chat_id),
+        "channel": channel,
+        "reply_to": None,
+        "message_id": str(mid),
+        "author": "flint",
+        "text": text,
+    }
+    if card_id is not None:
+        event["card_id"] = str(card_id)
+    if hasattr(hub, "broadcast"):
+        await hub.broadcast(event)
+    return event
+
+
+async def process_requests(hub, now_utc, local_now):
+    """One pass over the waiting card requests, oldest first. Returns the cards made."""
+    store = hub.store
+    made = []
+    expiry = timedelta(hours=hub.s.card_request_expiry_hours)
+    for req in await store.open_card_requests():
+        if req["status"] == "making":
+            # Left over from a stopped hub: this pass is the only writer.
+            req = await store.release_card_request(req["id"])
+            if req is None:
+                continue
+        if now_utc - req["created_at"] >= expiry:
+            ended = await store.finish_card_request(
+                req["id"], "gave_up", note="waited too long", only_from=("waiting",),
+            )
+            if ended is not None:
+                hours = hub.s.card_request_expiry_hours
+                await _say(hub, req, (
+                    f"I couldn't make your card about {req['topic']} in {hours:g} hours, "
+                    "so I stopped trying. Ask me again whenever you want it."
+                ))
+            continue
+        if await store.claim_card_request(req["id"]) is None:
+            continue  # Undo cancelled it
+        try:
+            row, why = await _write_requested_card(hub, req, now_utc, local_now)
+        except _Retryable as e:
+            logger.info("Card request %s waits: %s", req["id"], e)
+            await store.release_card_request(req["id"])
+            continue
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Card request %s failed: %s", req["id"], e)
+            await store.release_card_request(req["id"])
+            continue
+        if row is None:
+            ended = await store.finish_card_request(
+                req["id"], "empty", note=why, only_from=("making",),
+            )
+            if ended is not None:
+                await _say(hub, req, f"I couldn't make a card about {req['topic']}: {why}.")
+            continue
+        done = await store.finish_card_request(
+            req["id"], "done", card_id=row["id"], only_from=("making",),
+        )
+        if done is None:
+            # Undo cancelled the request while the card was being written.
+            await store.archive_card(row["id"])
+            continue
+        made.append(row)
+        if hasattr(hub, "broadcast"):
+            await hub.broadcast({"type": "cards.new", "card": db.card_json(row)})
+        await _say(
+            hub, req, f"Your card about {req['topic']} is ready: {row['title']}",
+            card_id=row["id"],
+        )
+    return made
 
 
 def _published_iso(published):
