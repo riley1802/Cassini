@@ -63,6 +63,17 @@ file that builds it: `jobs/01-chat-memory.md` to `jobs/04-dreaming.md`.
 Dreaming now runs on Qwen3.6, not Flint, and edits the files itself with
 Undo instead of asking first.
 
+## Dec 19 and 20 2026: cards on command, web search and feeds
+
+The card decisions, in his words, are in `jobs/09-card-on-command.md`: ask in
+chat; feeds first, then web snippets; no pop-up; a follow-up message that opens
+the card; a waiting request is saved and dropped after 12 h; Undo cancels or
+archives; with Smart or Flint loaded it waits.
+
+- Web search blocked by CAPTCHAs (Dec 20, pick 3): leave web search as it is
+  and add a lot more feeds. No CAPTCHA bypass tool was installed.
+- Feeds (Dec 20, pick 1): about 4 more in every category.
+
 ## Still open
 
 See `open-picks.md`: 11 (profiles, parked), 16 (after the 21 days),
