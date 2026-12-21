@@ -309,6 +309,32 @@ class HubChatRepositoryTest {
     }
 
     @Test
+    fun aCardReadyMessageKeepsItsCardIdLiveAndFromHistory() = runTest(UnconfinedTestDispatcher()) {
+        val repo = HubChatRepository(frames, { sent += it }, ids, backgroundScope, requestHistory = { true })
+        frames.emit(
+            HubIn.ChatReply(
+                chatId = "chat-1", replyTo = null, messageId = "ready-1", author = "flint",
+                text = "Your card about Rust is ready: Rust 2026", cardId = "card-1",
+            ),
+        )
+        val live = repo.messages.value.single()
+        assertEquals(Author.Jarvis, live.author)
+        assertEquals("card-1", live.cardId)
+
+        repo.loadOlder(Channel.EVERYTHING_ID)
+        frames.emit(
+            HubIn.ChatHistory(
+                listOf(
+                    HubIn.HistoryItem("old-0", "chat-1", "riley", "make me a card about Go"),
+                    HubIn.HistoryItem("old-1", "chat-1", "flint", "Your card about Go is ready: Go 2", "card-0"),
+                ),
+                next = null,
+            ),
+        )
+        assertEquals(listOf(null, "card-0", "card-1"), repo.messages.value.map { it.cardId })
+    }
+
+    @Test
     fun healthAndEverythingChannelsStayIsolatedAndLoadHistorySeparately() = runTest(UnconfinedTestDispatcher()) {
         val histRequests = mutableListOf<HubOut.ChatHistory>()
         val repo = HubChatRepository(

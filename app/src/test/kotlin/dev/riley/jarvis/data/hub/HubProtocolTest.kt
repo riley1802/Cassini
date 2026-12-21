@@ -226,6 +226,28 @@ class HubProtocolTest {
     }
 
     @Test
+    fun readsTheCardIdOnAReadyMessageAndInHistory() {
+        val ready = HubIn.parse(
+            """{"type":"chat.reply","chat_id":"c","channel":"everything","reply_to":null,"message_id":"m9",
+                "author":"flint","text":"Your card about Rust is ready: Rust 2026","card_id":"card-1"}""",
+        ) as HubIn.ChatReply
+        assertNull(ready.replyTo)
+        assertEquals("card-1", ready.cardId)
+
+        val plain = HubIn.parse(
+            """{"type":"chat.reply","chat_id":"c","reply_to":"m","message_id":"r","author":"flint","text":"Hi."}""",
+        ) as HubIn.ChatReply
+        assertNull(plain.cardId)
+
+        val history = HubIn.parse(
+            """{"type":"chat.history","channel":"everything","next":null,"messages":[
+                {"id":"a","chat_id":"c","author":"flint","text":"Ready.","at":"2026-12-20T10:00:00Z","card_id":"card-1"},
+                {"id":"b","chat_id":"c","author":"riley","text":"hi","at":"2026-12-20T09:00:00Z"}]}""",
+        ) as HubIn.ChatHistory
+        assertEquals(listOf("card-1", null), history.messages.map { it.cardId })
+    }
+
+    @Test
     fun healthSyncMessagesRoundTrip() {
         val out = JSONObject(
             HubOut.HealthSync(
