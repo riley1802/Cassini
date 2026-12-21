@@ -199,6 +199,28 @@ async def test_nothing_anywhere_ends_the_request_with_an_honest_message(dsn):
         await _close_ready(cm, server, task)
 
 
+def test_a_topic_word_the_writer_would_never_see_does_not_count():
+    words = cards.topic_words("Linux")
+    buried = {"title": "A big model on one chip", "feed": "Tom", "text": "x " * 500 + "Linux"}
+    seen = {"title": "A big model on one chip", "feed": "Tom", "text": "It runs on Linux."}
+    titled = {"title": "Linux 7.1 is out", "feed": "Tom", "text": "Notes."}
+    assert not cards.item_matches_topic(buried, words)
+    assert cards.topic_matches([buried, seen, titled], words) == [titled, seen]
+
+
+async def test_an_asked_for_card_tells_the_writer_not_to_invent_the_link(dsn):
+    stack, cm, server, task = await _ready_stack(dsn, FakeFreshRSS())
+    try:
+        await ask_for(stack, "backup fixes")
+        await stack.hub.cards.tick(now=QUIET)
+        asked = [r for r in stack.flint.requests if r.get("max_tokens") != 1][-1]
+        prompt = asked["messages"][-1]["content"]
+        assert "Riley asked for a card about 'backup fixes'" in prompt
+        assert "[0] title: A new self-host release" in prompt
+    finally:
+        await _close_ready(cm, server, task)
+
+
 async def test_blocked_web_search_is_named_in_the_message_and_the_tool(dsn):
     fake = FakeFreshRSS()
     stack, cm, server, task = await _ready_stack(dsn, fake)
