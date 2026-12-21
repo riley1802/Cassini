@@ -28,14 +28,17 @@ async def ask_for(stack, topic, chat_id=None):
     return ctx, result
 
 
-async def fake_searx(results):
+async def fake_searx(results, unresponsive=None):
     queries = []
     app = FastAPI()
 
     @app.get("/search")
     async def search(q: str = "", format: str = ""):
         queries.append(q)
-        return {"results": results}
+        out = {"results": results}
+        if unresponsive:
+            out["unresponsive_engines"] = unresponsive
+        return out
 
     crawls = []
     crawl = FastAPI()
@@ -70,7 +73,8 @@ async def test_make_card_saves_one_waiting_request_with_undo_and_no_model_call(d
     try:
         before = model_calls(stack)
         ctx, result = await ask_for(stack, "Rust")
-        assert result["ok"] and "Cards tab" in result["note"]
+        assert result["ok"] and "NOT written yet" in result["note"]
+        assert "Never say it is ready" in result["note"]
         assert ctx.changes and ctx.changes[0]["kind"] == "card.request"
         rows = await stack.hub.store.open_card_requests()
         assert [r["topic"] for r in rows] == ["Rust"] and rows[0]["status"] == "waiting"
@@ -190,6 +194,33 @@ async def test_nothing_anywhere_ends_the_request_with_an_honest_message(dsn):
         assert model_calls(stack) == before
         req = await stack.hub.store.get_card_request(result["request_id"])
         assert req["status"] == "empty"
+    finally:
+        await stop(servers)
+        await _close_ready(cm, server, task)
+
+
+async def test_blocked_web_search_is_named_in_the_message_and_the_tool(dsn):
+    fake = FakeFreshRSS()
+    stack, cm, server, task = await _ready_stack(dsn, fake)
+    sp, cp, queries, crawls, servers = await fake_searx(
+        [], unresponsive=[["brave", "Suspended: too many requests"], ["duckduckgo", "CAPTCHA"]],
+    )
+    try:
+        stack.hub.s.searxng_url = f"http://127.0.0.1:{sp}"
+        ctx = ToolContext(hub=stack.hub, store=stack.hub.store)
+        raw = json.loads(await tools.run("web_search", {"query": "Rust", "read_top": 0}, ctx))
+        assert raw["results"] == []
+        assert raw["unresponsive_engines"] == ["brave: Suspended: too many requests", "duckduckgo: CAPTCHA"]
+
+        chat_id, _ = await stack.hub.store.ensure_chat(mode="auto")
+        _, result = await ask_for(stack, "Rust", chat_id=chat_id)
+        before = model_calls(stack)
+        async with signed_in(stack) as ws:
+            assert await stack.hub.cards.tick(now=QUIET) == []
+            msg = await recv(ws)
+        assert "web search is blocked" in msg["text"] and "unread feeds" in msg["text"]
+        assert model_calls(stack) == before
+        assert (await stack.hub.store.get_card_request(result["request_id"]))["status"] == "empty"
     finally:
         await stop(servers)
         await _close_ready(cm, server, task)

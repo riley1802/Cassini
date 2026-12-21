@@ -114,6 +114,14 @@ async def _web_search(ctx, args):
             crawl_error = str(e)
 
     out = {"query": query.strip(), "results": results}
+    if not results:
+        # SearXNG says which engines it could not ask (blocked, CAPTCHA, too many requests).
+        blocked = [
+            f"{e[0]}: {e[1]}" for e in (payload.get("unresponsive_engines") or [])
+            if isinstance(e, (list, tuple)) and len(e) >= 2
+        ]
+        if blocked:
+            out["unresponsive_engines"] = blocked
     if crawl_error:
         out["crawl_error"] = crawl_error
     return out

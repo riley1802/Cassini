@@ -527,18 +527,22 @@ def item_matches_topic(item, words):
 
 
 async def _web_candidates(hub, topic, used):
-    """Search results as card candidates. No page is read (the hub has no Crawl4AI key):
-    the text of each candidate is the search snippet and nothing more."""
+    """(candidates, why_none). Search results as card candidates. No page is read (the hub
+    has no Crawl4AI key): the text of each candidate is the search snippet and nothing more.
+    why_none says when the search itself was down or blocked, so the chat message can."""
     ctx = ToolContext(hub=hub, store=hub.store, actor="hub")
     try:
         raw = await tools.run("web_search", {"query": topic, "limit": WEB_RESULT_LIMIT, "read_top": 0}, ctx)
         result = json.loads(raw) if isinstance(raw, str) else raw
     except Exception as e:  # noqa: BLE001
         logger.info("Card request web search failed: %s", e)
-        return []
+        return [], "web search isn't working right now"
     if not isinstance(result, dict) or result.get("error"):
         logger.info("Card request web search gave no results: %s", (result or {}).get("error"))
-        return []
+        return [], "web search isn't working right now"
+    blocked = result.get("unresponsive_engines") or []
+    if blocked:
+        logger.info("Card request web search: engines not answering: %s", blocked)
     out = []
     for r in result.get("results") or []:
         url = r.get("url") or ""
@@ -553,7 +557,10 @@ async def _web_candidates(hub, topic, used):
             "published": None,
             "text": snippet,
         })
-    return out
+    why = None
+    if not out and blocked:
+        why = "web search is blocked right now (its search engines aren't answering)"
+    return out, why
 
 
 async def _write_requested_card(hub, req, now_utc, local_now):
@@ -579,9 +586,12 @@ async def _write_requested_card(hub, req, now_utc, local_now):
             items = []
         matches = [i for i in fresh_candidates(items, used, since) if item_matches_topic(i, words)]
         candidates = matches[:CANDIDATE_LIMIT]
+    web_why = None
     if not candidates:
-        candidates = await _web_candidates(hub, topic, used)
+        candidates, web_why = await _web_candidates(hub, topic, used)
     if not candidates:
+        if web_why:
+            return None, f"nothing about it in your unread feeds, and {web_why}"
         return None, "nothing came up in your feeds or in a web search"
 
     spec = {"label": COMMAND_LABEL, "topic": topic, "category": None}

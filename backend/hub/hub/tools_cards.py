@@ -29,12 +29,14 @@ async def _wait_note(hub):
         block = None
     if block == "game running on Minty":
         return ("A game is running on Minty, so no card will be written yet. Tell Riley you will "
-                "make the card when he is done gaming.")
+                "make the card when he is done gaming and message him then. Never say it is ready "
+                "or done.")
     if block:
         return ("Minty can't write it right now. Tell Riley you will make the card as soon as Minty "
-                "is free, and that it will show in his Cards tab.")
-    return ("The card is written right after this reply. Tell Riley you are on it and that it "
-            "will show in his Cards tab; keep it to one short line.")
+                "is free and message him then. Never say it is ready or done.")
+    return ("The card is NOT written yet; it is written right after this reply. Tell Riley you are "
+            "making it and that he will get a message when it is ready. Never say it is ready or "
+            "done. Keep it to one short line.")
 
 
 async def _make_card(ctx, args):
