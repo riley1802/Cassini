@@ -119,7 +119,10 @@ and opens the card when tapped.
 
 ## Open questions (ask Riley, don't pick)
 
-None that block the build. Not tested on a device: a tap on "Open card" with a
+None that block the build. First live cards (Dec 21 2026): matching now counts only
+what the writer is shown (title, feed name, first 800 characters), title matches
+first; a word further down once picked an off-topic item and the model made up
+the link. Not tested on a device: a tap on "Open card" with a
 real card (the row is covered by a Compose test that compiles in CI). Choices I made that Riley did not, for him to change
 at "Looks right?": topic matching is by words in the title or text (not by the
 model); an on-command card's label is "On request" with the topic he asked for;

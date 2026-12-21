@@ -329,8 +329,14 @@ async def _ask_card_json(hub, spec, candidates):
         f"self-hosts, games, or follows local AI as fits the topic '{spec['topic']}'), "
         "notable (true or false), "
         "score (integer 1 to 10 for how much Riley would want to see this card right away).\n\n"
-        + "\n\n".join(lines)
     )
+    if spec.get("asked"):
+        prompt += (
+            f"Riley asked for a card about '{spec['topic']}'. Pick the item that is most about "
+            "that. Say only what the item's title and text say; never add a link to the topic "
+            "that they don't state.\n\n"
+        )
+    prompt += "\n\n".join(lines)
     messages = [
         {"role": "system", "content": "Reply with one JSON object and nothing else."},
         {"role": "user", "content": prompt},
@@ -519,11 +525,25 @@ def topic_words(topic):
     return [w for w in words if w not in TOPIC_STOPWORDS]
 
 
+def _has_words(words, text):
+    hay = text.lower()
+    return all(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", hay) for w in words)
+
+
 def item_matches_topic(item, words):
+    """Only what the card writer is shown counts: the title, the feed name and the first
+    ITEM_CHARS of text. A word further down would pick an item the model can't see is
+    about the topic, and it then makes the link up (first live card, Dec 21 2026)."""
     if not words:
         return False
-    hay = " ".join(str(item.get(k) or "") for k in ("title", "text", "feed")).lower()
-    return all(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", hay) for w in words)
+    text = (item.get("text") or "")[:ITEM_CHARS]
+    return _has_words(words, " ".join([str(item.get("title") or ""), text, str(item.get("feed") or "")]))
+
+
+def topic_matches(items, words):
+    """The items about the topic, those that name it in the title first."""
+    matches = [i for i in items if item_matches_topic(i, words)]
+    return sorted(matches, key=lambda i: not _has_words(words, str(i.get("title") or "")))
 
 
 async def _web_candidates(hub, topic, used):
@@ -584,8 +604,7 @@ async def _write_requested_card(hub, req, now_utc, local_now):
         except FreshRSSError as e:
             logger.info("Card request %s: feeds not readable (%s); trying the web", topic, e)
             items = []
-        matches = [i for i in fresh_candidates(items, used, since) if item_matches_topic(i, words)]
-        candidates = matches[:CANDIDATE_LIMIT]
+        candidates = topic_matches(fresh_candidates(items, used, since), words)[:CANDIDATE_LIMIT]
     web_why = None
     if not candidates:
         candidates, web_why = await _web_candidates(hub, topic, used)
@@ -594,7 +613,7 @@ async def _write_requested_card(hub, req, now_utc, local_now):
             return None, f"nothing about it in your unread feeds, and {web_why}"
         return None, "nothing came up in your feeds or in a web search"
 
-    spec = {"label": COMMAND_LABEL, "topic": topic, "category": None}
+    spec = {"label": COMMAND_LABEL, "topic": topic, "category": None, "asked": True}
     row = await finish_card(
         hub, local_now.date(), local_now.hour, spec, candidates, now_utc,
         origin="command", popup=False,
