@@ -4,6 +4,21 @@ Updated Dec 17 2026 against this repo's `main` (a5de653), the Dec 17
 deploy of Nix-forge `main` (ef9f191) and Riley's own checks on the Fold.
 Lines not changed since Dec 8 are marked (Dec 8). Recheck before you rely on any line here: things move.
 
+## Dec 21 2026: cards on command are live (job 9)
+
+- "Make me a card about X" in chat saves a request; the hub writes the card
+  after the reply, from his unread FreshRSS items first, then a web search.
+  PRs #54 to #57; hub pinned and deployed (Nix-forge #146, #147, #149),
+  database at step 15.
+- Release **v0.6.2** (code 15) is published: it adds the "Open card" button on
+  the "card is ready" chat message. Not yet installed on the Fold.
+- Checked live: a card for "Linux" was written, with no pop-up, and the ready
+  message linked to it. That card predates the matching fix in #57, which has
+  not had a live run. "Open card" has not been tapped on a device.
+- Web search is down: SearXNG's Brave, DuckDuckGo and Startpage engines were
+  blocked (too many requests, CAPTCHA) on Dec 20.
+- FreshRSS has 104 starting feeds (Nix-forge #148).
+
 ## The app (`app/`)
 
 Kotlin + Jetpack Compose. Package `dev.riley.cassini`, minSdk 31,
