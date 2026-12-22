@@ -51,8 +51,26 @@ HISTORY_MAX = 100
 CONTEXT_MESSAGES = 40  # recent messages sent to Minty per reply
 
 
+class NamedEnv:
+    """The hub's settings under their new CASSINI_ names, with the old JARVIS_
+    names still read as a fallback while the desktop moves over (Nix-forge
+    restructure, Dec 2026). A later change reads only CASSINI_ names.
+    """
+
+    def __init__(self, env):
+        self._env = env
+
+    def get(self, key, default=None):
+        if key.startswith("JARVIS_"):
+            value = self._env.get("CASSINI_" + key[len("JARVIS_"):])
+            if value is not None:
+                return value
+        return self._env.get(key, default)
+
+
 class Settings:
     def __init__(self, env=os.environ):
+        env = NamedEnv(env)
         self.db_dsn = env.get("JARVIS_DB_DSN", "postgresql:///jarvis?host=/run/postgresql")
         self.router_url = env.get("JARVIS_ROUTER_URL", "http://127.0.0.1:8091").rstrip("/")
         self.flint_url = env.get("JARVIS_FLINT_URL", "")

@@ -74,7 +74,7 @@ is `nixos.taile9f484.ts.net`, and Google checks it against
 ## Models on Minty (Dec 15 2026)
 
 The models run under PolyStrata on Minty (port 8090), which holds one model
-at a time. The hub's `JARVIS_MODE_MODELS` names a model for each chat mode;
+at a time. The hub's `CASSINI_MODE_MODELS` (the older name `JARVIS_MODE_MODELS` still works; every hub setting has moved from `JARVIS_` to `CASSINI_` the same way) names a model for each chat mode;
 Riley's picks: **Auto** and **Fast** Qwen3.6 (prose), **Smart** Qwen4,
 **Flint** Flint. A mode with a model is answered by the hub on Minty, so its
 `route` is `flint`: the name now means "the hub's model on Minty", whichever
@@ -218,7 +218,7 @@ shows them. `time` is null for an all-day item, such as a due date.
 `kind` is `session` (a planned session), `due` (a due date), `reminder`, or
 `automatic`: one run of a timed job on the desktop. Automatic runs aren't
 stored; the hub asks systemd when each timer it is set to show fires next
-(`JARVIS_SCHEDULE_TIMERS`). Their `id` is `run:<unit>:<date>T<time>`, they
+(`CASSINI_SCHEDULE_TIMERS`). Their `id` is `run:<unit>:<date>T<time>`, they
 carry `unit` (the timer's name) and `by: desktop`, and only runs still to
 come are listed. `automatic` on `schedule` is `off` when no timers are set,
 and `unavailable` when one couldn't be read; the rest are still listed.
@@ -265,20 +265,20 @@ usual tick:
    `cards.new`, then a `chat.reply` (`author` `flint`, `reply_to` null) with
    `card_id` set: "Your card about Rust is ready: ...".
 4. Nothing found, or the model's answer unusable: one `chat.reply` says why and
-   the request ends (`empty`). After `JARVIS_CARD_REQUEST_EXPIRY_HOURS` (12) of
+   the request ends (`empty`). After `CASSINI_CARD_REQUEST_EXPIRY_HOURS` (12) of
    waiting, one `chat.reply` says the hub stopped trying (`gave_up`).
 
 Undo (`tool.undo`) cancels a request that has not produced a card, or archives
 the card (`cards.changed`) if it was already written. Nothing is deleted.
 
-`freshrss` on `cards` is `not_set_up` when `JARVIS_FRESHRSS_PASSWORD_FILE` is
+`freshrss` on `cards` is `not_set_up` when `CASSINI_FRESHRSS_PASSWORD_FILE` is
 unset; the hub then writes no cards.
 
 ## Voice
 
 Tap to talk. The phone streams Opus to the hub; the hub streams it to
 speech-to-text and speaks the reply back on the device that tapped last.
-`JARVIS_STT_URL` (default `http://127.0.0.1:8089`) and `JARVIS_TTS_URL`
+`CASSINI_STT_URL` (default `http://127.0.0.1:8089`) and `CASSINI_TTS_URL`
 (default `http://127.0.0.1:8092`).
 
 One signed-in session has one voice device: the connection that sent the

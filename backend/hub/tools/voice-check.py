@@ -24,7 +24,7 @@ import httpx
 import websockets
 
 HUB = os.environ.get("CASSINI_HUB", "ws://127.0.0.1:8093/v1/ws")
-TTS = os.environ.get("JARVIS_TTS_URL", "http://127.0.0.1:8092").rstrip("/")
+TTS = (os.environ.get("CASSINI_TTS_URL") or os.environ.get("JARVIS_TTS_URL", "http://127.0.0.1:8092")).rstrip("/")
 PHRASE = "What time is it in Canyon, Texas?"
 SKIP = {"flint.state"}
 
