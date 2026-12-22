@@ -64,7 +64,7 @@ async def test_at_most_one_warm_up_a_minute(poly_stack):
 
 
 async def test_it_can_be_turned_off(dsn):
-    env = {"JARVIS_MODE_MODELS": MODE_MODELS, "JARVIS_WARM_ON_SIGN_IN": "0"}
+    env = {"CASSINI_MODE_MODELS": MODE_MODELS, "CASSINI_WARM_ON_SIGN_IN": "0"}
     async with _stack(dsn, env, polystrata=True) as s:
         async with signed_in(s):
             await asyncio.sleep(0.5)

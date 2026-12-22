@@ -255,8 +255,8 @@ async def test_freshrss_not_set_up_still_uses_the_web(dsn):
         {"title": "Rust 2026 edition", "url": "https://example.test/rust", "content": "The 2026 edition lands."},
     ])
     try:
-        env = {"JARVIS_MODE_MODELS": MODE_MODELS, "JARVIS_CARDS_WATCH_EVERY": "0",
-               "JARVIS_SEARXNG_URL": f"http://127.0.0.1:{sp}"}
+        env = {"CASSINI_MODE_MODELS": MODE_MODELS, "CASSINI_CARDS_WATCH_EVERY": "0",
+               "CASSINI_SEARXNG_URL": f"http://127.0.0.1:{sp}"}
         async with _stack(dsn, env, polystrata=True) as stack:
             stack.flint.loaded = "qwen3.6-test"
             stack.flint.think = []

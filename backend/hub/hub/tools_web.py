@@ -44,7 +44,7 @@ async def _crawl_urls(ctx, urls):
             timeout=30.0,
         )
         if r.status_code == 401:
-            raise ToolError("Crawl4AI authentication required (JARVIS_CRAWL4AI_KEY_FILE not configured).")
+            raise ToolError("Crawl4AI authentication required (CASSINI_CRAWL4AI_KEY_FILE not configured).")
         r.raise_for_status()
         data = r.json()
     except ToolError:

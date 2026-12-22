@@ -3,7 +3,7 @@
 Plan items 10 and 17. Since Dec 15 2026 the models run under PolyStrata on
 Minty (port 8090), which holds one model at a time and loads the one a
 request names (switch_on_request); each chat mode names its model
-(JARVIS_MODE_MODELS, Riley's mapping). A plain llama-server still works: the
+(CASSINI_MODE_MODELS, Riley's mapping). A plain llama-server still works: the
 hub falls back to /props when there is no /v1/status. The hub never starts or
 stops a model; it only asks. Every stage below is lit by something the hub
 actually saw, never by a timer or a guess:

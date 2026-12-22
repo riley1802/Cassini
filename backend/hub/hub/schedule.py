@@ -1,7 +1,7 @@
 """The desktop's timed jobs, for the app's Schedule (Riley's pick, Dec 3 2026).
 
 The hub doesn't store them. Its service config names the systemd timers to
-show and their OnCalendar specs (JARVIS_SCHEDULE_TIMERS, set by Nix-forge
+show and their OnCalendar specs (CASSINI_SCHEDULE_TIMERS, set by Nix-forge
 from the timers themselves), and this module asks `systemd-analyze calendar`
 when each fires next. That is systemd's own calendar logic, so "weekly" or
 "Mon..Fri 09:00" come out exactly as the timer will run them, and it needs
@@ -33,7 +33,7 @@ class TimerConfigError(ValueError):
 
 
 def parse_config(text):
-    """The JARVIS_SCHEDULE_TIMERS JSON: a list of
+    """The CASSINI_SCHEDULE_TIMERS JSON: a list of
     {"unit": "restic-backups-desktop", "label": "Backup", "on_calendar": "*-*-* 05:00:00"},
     where on_calendar may also be a list, as a timer can have several."""
     if not text or not text.strip():
@@ -41,9 +41,9 @@ def parse_config(text):
     try:
         raw = json.loads(text)
     except ValueError as e:
-        raise TimerConfigError(f"JARVIS_SCHEDULE_TIMERS is not JSON: {e}") from e
+        raise TimerConfigError(f"CASSINI_SCHEDULE_TIMERS is not JSON: {e}") from e
     if not isinstance(raw, list):
-        raise TimerConfigError("JARVIS_SCHEDULE_TIMERS must be a JSON list")
+        raise TimerConfigError("CASSINI_SCHEDULE_TIMERS must be a JSON list")
     out = []
     for t in raw:
         if not isinstance(t, dict) or not isinstance(t.get("unit"), str) or not t["unit"]:

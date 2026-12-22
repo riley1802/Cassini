@@ -51,92 +51,74 @@ HISTORY_MAX = 100
 CONTEXT_MESSAGES = 40  # recent messages sent to Minty per reply
 
 
-class NamedEnv:
-    """The hub's settings under their new CASSINI_ names, with the old JARVIS_
-    names still read as a fallback while the desktop moves over (Nix-forge
-    restructure, Dec 2026). A later change reads only CASSINI_ names.
-    """
-
-    def __init__(self, env):
-        self._env = env
-
-    def get(self, key, default=None):
-        if key.startswith("JARVIS_"):
-            value = self._env.get("CASSINI_" + key[len("JARVIS_"):])
-            if value is not None:
-                return value
-        return self._env.get(key, default)
-
-
 class Settings:
     def __init__(self, env=os.environ):
-        env = NamedEnv(env)
-        self.db_dsn = env.get("JARVIS_DB_DSN", "postgresql:///jarvis?host=/run/postgresql")
-        self.router_url = env.get("JARVIS_ROUTER_URL", "http://127.0.0.1:8091").rstrip("/")
-        self.flint_url = env.get("JARVIS_FLINT_URL", "")
-        key_file = env.get("JARVIS_FLINT_KEY_FILE")
+        self.db_dsn = env.get("CASSINI_DB_DSN", "postgresql:///cassini?host=/run/postgresql")
+        self.router_url = env.get("CASSINI_ROUTER_URL", "http://127.0.0.1:8091").rstrip("/")
+        self.flint_url = env.get("CASSINI_FLINT_URL", "")
+        key_file = env.get("CASSINI_FLINT_KEY_FILE")
         self.flint_key = Path(key_file).read_text().strip() if key_file else None
-        self.flint_start_timeout = float(env.get("JARVIS_FLINT_START_TIMEOUT", "30"))
+        self.flint_start_timeout = float(env.get("CASSINI_FLINT_START_TIMEOUT", "30"))
         # One job must not hold the whole chat line (see hub/flint.py): the longest Minty's stream may
         # say nothing, the longest a chat may run, and the longest one tool may run, in seconds.
-        self.flint_stall_seconds = float(env.get("JARVIS_FLINT_STALL_SECONDS", "120"))
-        self.flint_job_seconds = float(env.get("JARVIS_FLINT_JOB_SECONDS", "600"))
-        self.flint_tool_seconds = float(env.get("JARVIS_FLINT_TOOL_SECONDS", "90"))
+        self.flint_stall_seconds = float(env.get("CASSINI_FLINT_STALL_SECONDS", "120"))
+        self.flint_job_seconds = float(env.get("CASSINI_FLINT_JOB_SECONDS", "600"))
+        self.flint_tool_seconds = float(env.get("CASSINI_FLINT_TOOL_SECONDS", "90"))
         # Which phone model answers when Auto's router picks the phone.
-        self.auto_phone_model = env.get("JARVIS_AUTO_PHONE_MODEL", "fast")
-        self.flint_watch_every = float(env.get("JARVIS_FLINT_WATCH_EVERY", "5"))
+        self.auto_phone_model = env.get("CASSINI_AUTO_PHONE_MODEL", "fast")
+        self.flint_watch_every = float(env.get("CASSINI_FLINT_WATCH_EVERY", "5"))
         # Load Auto's model on Minty when the app signs in (Riley's pick,
         # Dec 15 2026, "Warm on app open"). "0" turns it off.
-        self.warm_on_sign_in = env.get("JARVIS_WARM_ON_SIGN_IN", "1") != "0"
+        self.warm_on_sign_in = env.get("CASSINI_WARM_ON_SIGN_IN", "1") != "0"
         # Which model on Minty answers each chat mode, as "mode=model,..."
         # (Riley's picks, Dec 15 2026: Auto and Fast Qwen3.6, Smart Qwen4,
         # Flint Flint). A mode named here is answered by the hub on Minty
         # (route "flint"); a mode left out keeps its old way (the phone, or
         # the router for Auto).
-        self.mode_models = parse_mode_models(env.get("JARVIS_MODE_MODELS", ""))
+        self.mode_models = parse_mode_models(env.get("CASSINI_MODE_MODELS", ""))
         # Passkeys: the relying party (the desktop's tailnet name) and the
         # SHA-256 of each signing certificate the app may be signed with.
         # Either one empty: passkeys are off and only the PIN works.
-        self.rp_id = env.get("JARVIS_RP_ID", "")
-        self.app_certs = [c for c in env.get("JARVIS_APP_CERTS", "").replace(",", " ").split() if c]
+        self.rp_id = env.get("CASSINI_RP_ID", "")
+        self.app_certs = [c for c in env.get("CASSINI_APP_CERTS", "").replace(",", " ").split() if c]
         # The desktop's timers that Schedule shows as automatic runs
         # (hub/schedule.py). Empty: Schedule shows only what was added.
-        self.schedule_timers = parse_config(env.get("JARVIS_SCHEDULE_TIMERS", ""))
-        self.systemd_analyze = env.get("JARVIS_SYSTEMD_ANALYZE", "systemd-analyze")
+        self.schedule_timers = parse_config(env.get("CASSINI_SCHEDULE_TIMERS", ""))
+        self.systemd_analyze = env.get("CASSINI_SYSTEMD_ANALYZE", "systemd-analyze")
         # Speech-to-text (Nemotron) and the voice (Chatterbox). Both on the
         # desktop. A voice turn still runs if either is down: the phone hears
         # voice.error, and a down voice service does not drop the text reply.
-        self.stt_url = env.get("JARVIS_STT_URL", "http://127.0.0.1:8089")
-        self.tts_url = env.get("JARVIS_TTS_URL", "http://127.0.0.1:8092")
+        self.stt_url = env.get("CASSINI_STT_URL", "http://127.0.0.1:8089")
+        self.tts_url = env.get("CASSINI_TTS_URL", "http://127.0.0.1:8092")
         # Local web search (SearXNG) and page reader (Crawl4AI) on loopback.
-        self.searxng_url = env.get("JARVIS_SEARXNG_URL", "http://127.0.0.1:8888").rstrip("/")
-        self.crawl4ai_url = env.get("JARVIS_CRAWL4AI_URL", "http://127.0.0.1:11235").rstrip("/")
-        crawl_key_file = env.get("JARVIS_CRAWL4AI_KEY_FILE")
+        self.searxng_url = env.get("CASSINI_SEARXNG_URL", "http://127.0.0.1:8888").rstrip("/")
+        self.crawl4ai_url = env.get("CASSINI_CRAWL4AI_URL", "http://127.0.0.1:11235").rstrip("/")
+        crawl_key_file = env.get("CASSINI_CRAWL4AI_KEY_FILE")
         self.crawl4ai_key = _read_token_file(crawl_key_file) if crawl_key_file else None
         # Nightly dreaming (job 4): runs around 4 AM America/Chicago with Qwen3.6.
-        self.dream_model = env.get("JARVIS_DREAM_MODEL") or self.mode_models.get("auto") or self.mode_models.get("fast")
-        self.dream_hour = int(env.get("JARVIS_DREAM_HOUR", "4"))
-        self.dream_watch_every = float(env.get("JARVIS_DREAM_WATCH_EVERY", "60"))
-        self.minty_status_url = env.get("JARVIS_MINTY_STATUS_URL", default_minty_status_url(self.flint_url)).rstrip("/")
-        dt = env.get("JARVIS_DREAM_TIMEOUT")
+        self.dream_model = env.get("CASSINI_DREAM_MODEL") or self.mode_models.get("auto") or self.mode_models.get("fast")
+        self.dream_hour = int(env.get("CASSINI_DREAM_HOUR", "4"))
+        self.dream_watch_every = float(env.get("CASSINI_DREAM_WATCH_EVERY", "60"))
+        self.minty_status_url = env.get("CASSINI_MINTY_STATUS_URL", default_minty_status_url(self.flint_url)).rstrip("/")
+        dt = env.get("CASSINI_DREAM_TIMEOUT")
         self.dream_timeout = float(dt) if dt else None
         # Health check-ins (job 8 step 8): unset by default until Riley chooses gap lengths.
-        meal_gap = env.get("JARVIS_HEALTH_MEAL_GAP_HOURS")
-        water_gap = env.get("JARVIS_HEALTH_WATER_GAP_HOURS")
+        meal_gap = env.get("CASSINI_HEALTH_MEAL_GAP_HOURS")
+        water_gap = env.get("CASSINI_HEALTH_WATER_GAP_HOURS")
         self.health_meal_gap_hours = float(meal_gap) if meal_gap else None
         self.health_water_gap_hours = float(water_gap) if water_gap else None
-        self.health_checkin_watch_every = float(env.get("JARVIS_HEALTH_CHECKIN_WATCH_EVERY", "300"))
+        self.health_checkin_watch_every = float(env.get("CASSINI_HEALTH_CHECKIN_WATCH_EVERY", "300"))
         # FreshRSS (Cards and feed tools). Password file unset: cards and tools
         # report "FreshRSS not set up" and do nothing else. The password is read
         # from the file at use time and never logged.
-        self.freshrss_url = env.get("JARVIS_FRESHRSS_URL", "http://127.0.0.1:8095/api/greader.php")
-        self.freshrss_user = env.get("JARVIS_FRESHRSS_USER", "admin")
-        self.freshrss_password_file = env.get("JARVIS_FRESHRSS_PASSWORD_FILE") or None
-        self.cards_model = env.get("JARVIS_CARDS_MODEL") or self.mode_models.get("auto") or self.mode_models.get("fast")
-        self.cards_watch_every = float(env.get("JARVIS_CARDS_WATCH_EVERY", "60"))
+        self.freshrss_url = env.get("CASSINI_FRESHRSS_URL", "http://127.0.0.1:8095/api/greader.php")
+        self.freshrss_user = env.get("CASSINI_FRESHRSS_USER", "admin")
+        self.freshrss_password_file = env.get("CASSINI_FRESHRSS_PASSWORD_FILE") or None
+        self.cards_model = env.get("CASSINI_CARDS_MODEL") or self.mode_models.get("auto") or self.mode_models.get("fast")
+        self.cards_watch_every = float(env.get("CASSINI_CARDS_WATCH_EVERY", "60"))
         # Hours a card asked for in chat may wait (a game on Minty, another model loaded)
         # before the hub gives up and says so. Riley, Dec 20 2026: 12.
-        self.card_request_expiry_hours = float(env.get("JARVIS_CARD_REQUEST_EXPIRY_HOURS", "12"))
+        self.card_request_expiry_hours = float(env.get("CASSINI_CARD_REQUEST_EXPIRY_HOURS", "12"))
 
 
 class Conn:
@@ -1001,7 +983,7 @@ def parse_mode_models(value):
         if not part.strip():
             continue
         if not sep or mode not in db.MODES or not model:
-            raise ValueError(f"JARVIS_MODE_MODELS: '{part.strip()}' is not mode=model "
+            raise ValueError(f"CASSINI_MODE_MODELS: '{part.strip()}' is not mode=model "
                              f"(modes: {', '.join(db.MODES)})")
         out[mode] = model
     return out
