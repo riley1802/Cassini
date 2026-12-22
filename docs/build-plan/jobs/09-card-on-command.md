@@ -50,7 +50,7 @@ and opens the card when tapped.
   `tools.py` with `register_undo`). Request table: a new last step in
   `db.MIGRATIONS`. Writing the card: `hub/cards.py` (`write_card`,
   `_ask_card_json`, `minty_block_reason`). The loop: `CardWatcher` in
-  `cards.py` (its `tick` already runs every `JARVIS_CARDS_WATCH_EVERY`
+  `cards.py` (its `tick` already runs every `CASSINI_CARDS_WATCH_EVERY`
   seconds). Web fallback: `tools_web.py` (`web_search` with `read_top=0`).
   Posting its own chat message: `dreaming.py` line ~193 is the precedent.
   Protocol: `backend/hub/PROTOCOL.md`.
@@ -85,7 +85,7 @@ and opens the card when tapped.
    for feed hit, feed miss then web hit, both empty, FreshRSS not set up.
 4. **Waiting and giving up.** While the check says no, the request stays
    `waiting`. After 12 h it becomes `gave_up` and one chat message says so.
-   The 12 h is a setting (`JARVIS_CARD_REQUEST_EXPIRY_HOURS`), not a number in
+   The 12 h is a setting (`CASSINI_CARD_REQUEST_EXPIRY_HOURS`), not a number in
    code. Check: test with a fake hub where `is_gaming` is true asserts zero
    model calls and the request still waiting; a test with a fixed clock past
    12 h asserts the give-up message.

@@ -8,10 +8,10 @@ from conftest import MODE_MODELS, _stack
 from test_hub import recv, send, signed_in, stages, until
 
 SHORT = {
-    "JARVIS_MODE_MODELS": MODE_MODELS,
-    "JARVIS_FLINT_STALL_SECONDS": "0.5",
-    "JARVIS_FLINT_JOB_SECONDS": "1.0",
-    "JARVIS_FLINT_TOOL_SECONDS": "0.3",
+    "CASSINI_MODE_MODELS": MODE_MODELS,
+    "CASSINI_FLINT_STALL_SECONDS": "0.5",
+    "CASSINI_FLINT_JOB_SECONDS": "1.0",
+    "CASSINI_FLINT_TOOL_SECONDS": "0.3",
 }
 
 
@@ -37,7 +37,7 @@ async def test_a_silent_stream_fails_and_the_next_message_is_answered(dsn):
 
 
 async def test_a_chat_that_runs_too_long_is_stopped(dsn):
-    async with _stack(dsn, {**SHORT, "JARVIS_FLINT_STALL_SECONDS": "5"}, polystrata=True) as s:
+    async with _stack(dsn, {**SHORT, "CASSINI_FLINT_STALL_SECONDS": "5"}, polystrata=True) as s:
         s.hub.s.warm_on_sign_in = False
         s.flint.think = ["t"] * 100
         s.flint.chunk_delay = 0.05  # about 5 s of steady pieces: never silent, but too long

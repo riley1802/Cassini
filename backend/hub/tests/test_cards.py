@@ -35,11 +35,11 @@ async def cards_stack(dsn, fake, extra=None):
     pw = Path(tempfile.mkdtemp()) / "freshrss"
     pw.write_text(fake.password + "\n")
     env = {
-        "JARVIS_MODE_MODELS": MODE_MODELS,
-        "JARVIS_FRESHRSS_URL": f"http://127.0.0.1:{port}",
-        "JARVIS_FRESHRSS_USER": "admin",
-        "JARVIS_FRESHRSS_PASSWORD_FILE": str(pw),
-        "JARVIS_CARDS_WATCH_EVERY": "0",
+        "CASSINI_MODE_MODELS": MODE_MODELS,
+        "CASSINI_FRESHRSS_URL": f"http://127.0.0.1:{port}",
+        "CASSINI_FRESHRSS_USER": "admin",
+        "CASSINI_FRESHRSS_PASSWORD_FILE": str(pw),
+        "CASSINI_CARDS_WATCH_EVERY": "0",
         **(extra or {}),
     }
     return server, task, env
@@ -146,7 +146,7 @@ async def test_watcher_makes_one_card_and_never_backfills(dsn):
 
 
 async def test_skip_when_password_file_unset(dsn):
-    async with _stack(dsn, {"JARVIS_CARDS_WATCH_EVERY": "0", "JARVIS_MODE_MODELS": MODE_MODELS}, polystrata=True) as stack:
+    async with _stack(dsn, {"CASSINI_CARDS_WATCH_EVERY": "0", "CASSINI_MODE_MODELS": MODE_MODELS}, polystrata=True) as stack:
         now = utc_at(2026, 12, 19, 10, 5)
         made = await stack.hub.cards.tick(now=now)
         assert made == []

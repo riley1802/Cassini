@@ -5,8 +5,8 @@ connection that sent the latest voice.start (or voice.clip, which replaces a
 dropped stream). A newer start from another device moves it. voice.say goes
 only there. Everyone still gets the text.
 
-Speech-to-text is the desktop's realtime socket (JARVIS_STT_URL). The voice
-is JARVIS_TTS_URL. Neither package beyond the hub's shell.nix is required.
+Speech-to-text is the desktop's realtime socket (CASSINI_STT_URL). The voice
+is CASSINI_TTS_URL. Neither package beyond the hub's shell.nix is required.
 """
 
 import asyncio

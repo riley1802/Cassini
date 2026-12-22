@@ -204,7 +204,7 @@ MODE_MODELS = "auto=qwen3.6-test,fast=qwen3.6-test,smart=qwen4-test,flint=flint-
 @pytest.fixture
 async def poly_stack(dsn):
     """The same with a fake PolyStrata and Riley's mode-to-model map."""
-    async with _stack(dsn, {"JARVIS_MODE_MODELS": MODE_MODELS}, polystrata=True) as s:
+    async with _stack(dsn, {"CASSINI_MODE_MODELS": MODE_MODELS}, polystrata=True) as s:
         yield s
 
 
@@ -217,14 +217,14 @@ async def _stack(dsn, extra_env=None, polystrata=False):
     key_dir = Path(tempfile.mkdtemp())
     (key_dir / "key").write_text(flint.key + "\n")
     settings = Settings({
-        "JARVIS_DB_DSN": dsn,
-        "JARVIS_ROUTER_URL": f"http://127.0.0.1:{router_port}",
-        "JARVIS_FLINT_URL": f"http://127.0.0.1:{flint_port}",
-        "JARVIS_FLINT_KEY_FILE": str(key_dir / "key"),
-        "JARVIS_FLINT_START_TIMEOUT": "2",
-        "JARVIS_FLINT_WATCH_EVERY": "0.2",
-        "JARVIS_RP_ID": TEST_RP_ID,
-        "JARVIS_APP_CERTS": TEST_CERT,
+        "CASSINI_DB_DSN": dsn,
+        "CASSINI_ROUTER_URL": f"http://127.0.0.1:{router_port}",
+        "CASSINI_FLINT_URL": f"http://127.0.0.1:{flint_port}",
+        "CASSINI_FLINT_KEY_FILE": str(key_dir / "key"),
+        "CASSINI_FLINT_START_TIMEOUT": "2",
+        "CASSINI_FLINT_WATCH_EVERY": "0.2",
+        "CASSINI_RP_ID": TEST_RP_ID,
+        "CASSINI_APP_CERTS": TEST_CERT,
         **(extra_env or {}),
     })
     servers = []

@@ -74,7 +74,7 @@ is `nixos.taile9f484.ts.net`, and Google checks it against
 ## Models on Minty (Dec 15 2026)
 
 The models run under PolyStrata on Minty (port 8090), which holds one model
-at a time. The hub's `CASSINI_MODE_MODELS` (the older name `JARVIS_MODE_MODELS` still works; every hub setting has moved from `JARVIS_` to `CASSINI_` the same way) names a model for each chat mode;
+at a time. The hub's `CASSINI_MODE_MODELS` names a model for each chat mode;
 Riley's picks: **Auto** and **Fast** Qwen3.6 (prose), **Smart** Qwen4,
 **Flint** Flint. A mode with a model is answered by the hub on Minty, so its
 `route` is `flint`: the name now means "the hub's model on Minty", whichever

@@ -16,7 +16,7 @@ which first only if it matters.
 - **Status: DONE (Nix-forge #118, #126; deployed Dec 17).**
 - What: Nix-forge stops building its own copy of the hub, router and voice
   and pins this repo instead, in one Nix-forge PR. The same PR sets the
-  hub's `JARVIS_SCHEDULE_TIMERS` (JSON list of `{unit, label, on_calendar}`
+  hub's `CASSINI_SCHEDULE_TIMERS` (JSON list of `{unit, label, on_calendar}`
   read from the timers `lidarr-drive`, `message-router-train`,
   `restic-backups-desktop` and `nix-gc`) and adds `pkgs.systemd` to the
   hub's path, which the Schedule code needs.

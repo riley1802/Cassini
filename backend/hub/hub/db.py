@@ -1,4 +1,4 @@
-"""The hub's database: the "jarvis" database in the desktop's Postgres.
+"""The hub's database: the "cassini" database in the desktop's Postgres.
 
 Schema changes are numbered steps in MIGRATIONS, applied in order at start,
 each in its own transaction, under an advisory lock so two starts can't race.

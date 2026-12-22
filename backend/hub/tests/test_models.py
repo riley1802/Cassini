@@ -1,5 +1,5 @@
 """Typed chat through PolyStrata on Minty (Dec 15 2026): each chat mode names
-its model (JARVIS_MODE_MODELS, Riley's picks: Auto and Fast Qwen3.6, Smart
+its model (CASSINI_MODE_MODELS, Riley's picks: Auto and Fast Qwen3.6, Smart
 Qwen4, Flint Flint). PolyStrata holds one model at a time, so a mode whose
 model is not the loaded one shows a real Loading stage."""
 

@@ -1,5 +1,5 @@
-"""Settings read the new CASSINI_ names first and the old JARVIS_ names as a
-fallback, while the desktop moves over (Nix-forge restructure, Dec 2026)."""
+"""Settings are read under their CASSINI_ names only. The JARVIS_ names went
+away once the desktop had moved over (Nix-forge restructure, Dec 2026)."""
 import inspect
 import re
 
@@ -8,33 +8,26 @@ from hub.app import Settings
 
 
 def test_new_name_is_read():
-    s = Settings({"CASSINI_DB_DSN": "postgresql:///cassini", "CASSINI_TTS_URL": "http://127.0.0.1:1"})
-    assert s.db_dsn == "postgresql:///cassini"
+    s = Settings({"CASSINI_DB_DSN": "postgresql:///other", "CASSINI_TTS_URL": "http://127.0.0.1:1"})
+    assert s.db_dsn == "postgresql:///other"
     assert s.tts_url == "http://127.0.0.1:1"
 
 
-def test_old_name_still_works():
-    s = Settings({"JARVIS_DB_DSN": "postgresql:///jarvis", "JARVIS_ROUTER_URL": "http://127.0.0.1:2/"})
-    assert s.db_dsn == "postgresql:///jarvis"
-    assert s.router_url == "http://127.0.0.1:2"
+def test_old_name_is_ignored():
+    old = {"JARVIS_DB_DSN": "postgresql:///other", "JARVIS_ROUTER_URL": "http://127.0.0.1:2"}
+    assert vars(Settings(old)) == vars(Settings({}))
 
 
-def test_new_name_wins_over_old():
-    s = Settings({"CASSINI_DB_DSN": "postgresql:///cassini", "JARVIS_DB_DSN": "postgresql:///jarvis"})
-    assert s.db_dsn == "postgresql:///cassini"
-
-
-def test_defaults_when_neither_is_set():
+def test_defaults():
     s = Settings({})
-    assert s.db_dsn == "postgresql:///jarvis?host=/run/postgresql"
+    assert s.db_dsn == "postgresql:///cassini?host=/run/postgresql"
     assert s.auto_phone_model == "fast"
 
 
-def test_every_setting_reads_the_new_name():
-    # Every JARVIS_ setting the hub reads, given only under its CASSINI_ name,
-    # is either picked up (the settings change) or refused as a bad value
-    # (which also means it was read).
-    names = sorted(set(re.findall(r'env\.get\("JARVIS_([A-Z0-9_]+)"', inspect.getsource(app.Settings.__init__))))
+def test_every_setting_reads_its_name():
+    # Every setting the hub reads is either picked up (the settings change) or
+    # refused as a bad value (which also means it was read).
+    names = sorted(set(re.findall(r'env\.get\("CASSINI_([A-Z0-9_]+)"', inspect.getsource(app.Settings.__init__))))
     assert len(names) > 20, names
     base = vars(Settings({}))
     for name in names:

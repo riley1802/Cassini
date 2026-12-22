@@ -153,8 +153,8 @@ async def voice(dsn):
     servers = [await serve(stt.app, stt_port), await serve(tts.app, tts_port)]
     try:
         async with _stack(dsn, {
-            "JARVIS_STT_URL": f"http://127.0.0.1:{stt_port}",
-            "JARVIS_TTS_URL": f"http://127.0.0.1:{tts_port}",
+            "CASSINI_STT_URL": f"http://127.0.0.1:{stt_port}",
+            "CASSINI_TTS_URL": f"http://127.0.0.1:{tts_port}",
         }) as s:
             s.stt, s.tts = stt, tts
             s.flint.think = []

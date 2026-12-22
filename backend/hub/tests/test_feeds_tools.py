@@ -16,10 +16,10 @@ async def _feeds_stack(dsn):
     pw = Path(tempfile.mkdtemp()) / "freshrss"
     pw.write_text(fake.password + "\n")
     env = {
-        "JARVIS_MODE_MODELS": MODE_MODELS,
-        "JARVIS_FRESHRSS_URL": f"http://127.0.0.1:{port}",
-        "JARVIS_FRESHRSS_PASSWORD_FILE": str(pw),
-        "JARVIS_CARDS_WATCH_EVERY": "0",
+        "CASSINI_MODE_MODELS": MODE_MODELS,
+        "CASSINI_FRESHRSS_URL": f"http://127.0.0.1:{port}",
+        "CASSINI_FRESHRSS_PASSWORD_FILE": str(pw),
+        "CASSINI_CARDS_WATCH_EVERY": "0",
     }
     cm = _stack(dsn, env, polystrata=True)
     stack = await cm.__aenter__()
@@ -27,7 +27,7 @@ async def _feeds_stack(dsn):
 
 
 async def test_tools_report_not_set_up_without_password(dsn):
-    async with _stack(dsn, {"JARVIS_CARDS_WATCH_EVERY": "0"}) as stack:
+    async with _stack(dsn, {"CASSINI_CARDS_WATCH_EVERY": "0"}) as stack:
         ctx = ToolContext(hub=stack.hub, store=stack.hub.store)
         try:
             await tools.run("list_feeds", {}, ctx)

@@ -96,7 +96,7 @@ def check_model(client: httpx.Client, base_url: str, key: str, label: str, model
 def main() -> int:
     key_path = Path(os.environ.get("POLYSTRATA_KEY_FILE", DEFAULT_KEY_FILE))
     key = load_key(key_path)
-    base_url = (os.environ.get("CASSINI_FLINT_URL") or os.environ.get("JARVIS_FLINT_URL", DEFAULT_URL)).rstrip("/")
+    base_url = os.environ.get("CASSINI_FLINT_URL", DEFAULT_URL).rstrip("/")
 
     all_ok = True
     with httpx.Client(timeout=httpx.Timeout(10.0, read=300.0), trust_env=False) as client:
