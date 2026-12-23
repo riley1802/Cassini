@@ -1,5 +1,0 @@
-<resources>
-    <!-- The app's display name. Change it here only; every screen reads it from this string. -->
-    <string name="app_name">Cassini</string>
-    <string name="mic_off">The mic is off. Allow the microphone for Cassini in Settings.</string>
-</resources>
