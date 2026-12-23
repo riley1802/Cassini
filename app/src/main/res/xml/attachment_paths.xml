@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Only the attachments folder is shareable, and only with the camera app the user opens. -->
-<paths>
-    <files-path name="attachments" path="attachments/" />
-</paths>
